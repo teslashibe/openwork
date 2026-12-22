@@ -16,7 +16,7 @@ If you write release notes for one repository, you can save “Start with what c
 
 1. Open **Settings → Memories** or type `/memories`. Choose **New memory** to write a note. To bring one over, choose **Import**, select the source and open a file with **Review**. During setup, select a source with memory files and choose **Review memories**.
 2. Keep just the text you want, up to 1,200 characters. Check the project folder or choose **Personal**. Project recall uses that exact folder. Other folders, including separate worktrees, won't receive it.
-3. Choose **Add memory** to save the note on this Mac. **Use in model requests** starts off. When you turn it on, the local OpenCode server includes the note in requests to the selected model, including requests from connected clients. Restart the local server after saving your first memory if it was already running.
+3. Choose **Add memory** to save the note on this Mac. **Use in model requests** starts off. When you turn it on, the local OpenCode server includes the note in requests to the selected model, including requests from connected clients. The server normally picks up the first note while it’s running. If the note doesn’t appear, check its scope and use `/reload` in OpenCode.
 4. Use **Disable** for one note or **Pause all** to stop recall and sharing. **Edit** lets you change the text, change its scope or remove it. These changes apply to future requests. They leave source files, past messages and any copies a provider received intact.
 
 OpenWork never turns a conversation into a saved memory automatically. **Save archive** is separate from importing notes. If a file changes during review, open it again. Leave passwords, keys and other sensitive information out of your notes.
