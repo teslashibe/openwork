@@ -20,6 +20,20 @@ pub fn init_resolver() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_program(program: &str) -> Option<opencode_plugin_runtime::process::Resolved> {
+    // Resolve the helper beside this executable, including when the app was moved.
+    // Never search PATH for the helper or take its location from a project.
+    #[cfg(target_os = "macos")]
+    if program == "openwork-memory" {
+        let script = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/openwork-bundled/openwork-memory/manage.py")))
+            .unwrap_or_default();
+        return Some(opencode_plugin_runtime::process::Resolved {
+            program: "python3".into(),
+            prefix_args: vec!["-I".into(), script.to_string_lossy().into_owned()],
+            base_env: crate::servers::sidecar::login_env().map(|env| env.into_iter().collect()),
+        });
+    }
     if is_bare_opencode(program) {
         let (command, env) = crate::servers::sidecar::resolve_cli_command();
         let (resolved_program, prefix_args) = match command {

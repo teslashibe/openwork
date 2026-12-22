@@ -51,6 +51,13 @@ description = "Your sign-in on this Mac"
 keywords = "smore account sign in sign out email"
 
 [[settings_search]]
+id = "smore-memories"
+page = "memories"
+title = "Memories"
+description = "Review, edit, pause or remove personal and project memories"
+keywords = "memory import recall personal project folder Claude Code Codex OpenCode MCP"
+
+[[settings_search]]
 id = "smore-squad-lead"
 page = "squad"
 title = "Lead model"

@@ -1,0 +1,10 @@
+S’more OpenWork memory integration
+
+Includes parts of Open-Memex 0.14.0 by stoneskin and contributors
+https://github.com/stoneskin/open-memex
+Apache License 2.0 (see LICENSE)
+
+redact.ts and profile-select.ts come from the npm release without changes.
+index.ts adapts the Open-Memex v2 context hook and retrieval block to a
+private, user-approved store. It reads on each request, limits projects to
+an exact folder, and omits automatic capture, model writes and indexing.
