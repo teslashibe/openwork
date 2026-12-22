@@ -13,6 +13,7 @@ const theme = require("./theme");
 const { create: createCampScene } = require("./camp_scene");
 const parts = require("./parts");
 const migration = require("./migration");
+const memories = require("./memories");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
 const browserAuth = require("./browser_auth");
@@ -97,6 +98,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const ownModelEditor = ctx.CreateEditor("");
     const repoUrlEditor = ctx.CreateEditor("");
     const authSecondEditor = ctx.CreateEditor("");
+    const review = memories.create(ctx, changed);
 
     // Ephemeral UI state for the Welcome & Set-up wizard.
     const uiState = {
@@ -108,7 +110,7 @@ module.exports = plugin.defineWindow((ctx) => {
         authEmail: "",
         authCool: 0, // seconds until the code can be sent again
         authBackup: false, // the second step takes a backup code
-        step: "bring", // "bring" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
+        step: "bring", // "bring" | "memories" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
         prov: "anti",
         moreOpen: false,
         kinds: { ins: true, skills: true, tools: true, sess: false },
@@ -452,6 +454,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function openSetupAt(stepName) {
+        review.reset();
         ensureScanned();
         uiState.sources = {};
         uiState.step = stepName || "bring";
@@ -1328,6 +1331,7 @@ module.exports = plugin.defineWindow((ctx) => {
         radius: 12,
         onDismiss() {
             stopTimers();
+            review.reset();
             ownKeyEditor.SetText("");
             veniceKeyEditor.SetText("");
             if (readOnboarding().stage === "setup") {
@@ -1358,6 +1362,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ownKeyEditor.Version(),
                 ownModelEditor.Version(),
                 repoUrlEditor.Version(),
+                review.version(),
             ].join(":");
 
             return view.Memo("setup-dialog", ver, () => {
@@ -1375,7 +1380,10 @@ module.exports = plugin.defineWindow((ctx) => {
                     uiState.scan === "failed" ? "Couldn’t check this Mac. Retry or start fresh" : toolCountSentence(uiState.tools.length);
                 let stepNum = 1;
 
-                if (step === "bringing") {
+                if (step === "memories") {
+                    headerTitle = "Review memories";
+                    headerLine = "Add one note at a time. Saving an archive never adds memories";
+                } else if (step === "bringing") {
                     headerTitle = "Bringing it over";
                     headerLine = "Copies only, your other tools stay as they are";
                     stepNum = 1;
@@ -1476,6 +1484,13 @@ module.exports = plugin.defineWindow((ctx) => {
                                 bump();
                             }),
                         }),
+                        selected.some((t) => t.memories) ? ui.button({
+                            key: "bring-memories", text: "Review memories", variant: "outline",
+                            onPress: view.Handler(() => {
+                                uiState.step = "memories";
+                                review.load(selected.map((t) => t.id));
+                            }),
+                        }) : null,
                     ];
                     footerRight = [
                         ui.button({
@@ -1494,6 +1509,13 @@ module.exports = plugin.defineWindow((ctx) => {
                     ];
                 }
 
+                else if (step === "memories") {
+                    bodyNodes = review.render(view, selected.map((t) => t.id));
+                    footerLeft = [ui.button({
+                        key: "memory-back", text: "Back to set-up", variant: "ghost",
+                        onPress: view.Handler(() => { review.reset(); uiState.step = "bring"; bump(); }),
+                    })];
+                }
                 // ── STEP 1B: Bringing it over (`DesktopBringing.dc.html`) ─────────────────
                 else if (step === "bringing") {
                     const tot = Math.max(1, uiState.bringTotal || totalItems || 1);
@@ -2420,6 +2442,8 @@ module.exports = plugin.defineWindow((ctx) => {
             });
         },
     });
+
+    memories.install(ctx, changed);
 
     // 7. Timeline `Squad` card (`DesktopSquad.dc.html`).
     ctx.AddCodeBlock({

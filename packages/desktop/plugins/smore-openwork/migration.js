@@ -35,6 +35,11 @@ def transcripts(folder):
     if os.path.realpath(folder) != os.path.abspath(folder): return []
     return sorted(os.path.join(root, name) for root, dirs, files in os.walk(folder, followlinks=False)
                   for name in files if name.endswith(".jsonl"))
+
+def notes(folder, pattern):
+    root = Path(folder)
+    if root.resolve() != root or not root.is_dir(): return 0
+    return sum(1 for p in root.glob(pattern) if not p.name.startswith(".") and p.resolve()==p and p.is_file())
 `;
 
 const PY_SCAN = SOURCES + `
@@ -100,12 +105,18 @@ if os.path.isfile(oc_db) and os.path.realpath(oc_db)==os.path.abspath(oc_db):
         pass
 
 tools = []
-if cc_ins or cc_skills or cc_tools or cc_sess:
+cc_mem = notes(Path(cc_dir)/"projects", "*/memory/*.md")
+cx_mem = notes(Path(cx_dir)/"memories", "*.md")
+oc_mem = notes(Path(oc_cfg_dir)/"memories", "*.md")
+if cc_ins or cc_skills or cc_tools or cc_sess or cc_mem:
     tools.append({"id": "cc", "init": "CC", "name": "Claude Code", "counts": {"ins": cc_ins, "skills": cc_skills, "tools": cc_tools, "sess": cc_sess}, "insWord": "Instructions"})
-if cx_ins or cx_skills or cx_tools or cx_sess:
+if cx_ins or cx_skills or cx_tools or cx_sess or cx_mem:
     tools.append({"id": "cx", "init": "CX", "name": "Codex", "counts": {"ins": cx_ins, "skills": cx_skills, "tools": cx_tools, "sess": cx_sess}, "insWord": "Instructions"})
-if oc_ins or oc_skills or oc_tools or oc_sess:
+if oc_ins or oc_skills or oc_tools or oc_sess or oc_mem:
     tools.append({"id": "oc", "init": "OC", "name": "OpenCode", "counts": {"ins": oc_ins, "skills": oc_skills, "tools": oc_tools, "sess": oc_sess}, "insWord": "Instructions"})
+
+for tool in tools:
+    tool["memories"] = {"cc":cc_mem,"cx":cx_mem,"oc":oc_mem}[tool["id"]]
 
 print(json.dumps({
     "home": home,
@@ -267,6 +278,9 @@ function formatToolLine(tool, kindsFilter) {
     }
     if (c.sess > 0 && allow("sess")) {
         parts.push(`${c.sess} ${c.sess === 1 ? "session" : "sessions"}`);
+    }
+    if (!kindsFilter && tool.memories) {
+        parts.push(`${tool.memories} memory ${tool.memories === 1 ? "file" : "files"}`);
     }
     return parts.join(", ");
 }
