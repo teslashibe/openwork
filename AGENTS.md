@@ -2,7 +2,7 @@
 - Keep `@opencode/ai` (`packages/ai`) and `opencode-ai` (`packages/ai-rs`) in sync at all times; see `packages/ai/AGENTS.md` and `packages/ai-rs/AGENTS.md`.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server; `sdk` composes Client, Core, and Server.
 - This repository does not use Changesets. Do not add `.changeset` files; follow the existing release workflow instead.
-- The default branch is `dev`. Base branches and worktrees on `origin/dev`, target PRs at `dev`, and diff against `origin/dev` unless told otherwise.
+- For S’more OpenWork, base branches on `origin/openwork` and target `teslashibe/openwork:openwork`. Keep `upstream` pointed at `anomalyco/opencode`. Review upstream changes in pull requests. Never run upstream release workflows against S’more builds.
 
 ## Live TUI Testing
 

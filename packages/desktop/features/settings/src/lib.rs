@@ -196,11 +196,11 @@ impl Default for Settings {
             notify: NotifyKinds::default(),
             auto_accept: false,
             project_auto_accept: BTreeMap::new(),
-            theme: opencode_ui::themes::DEFAULT.into(),
+            theme: opencode_ui::themes::DEFAULT_PREF.into(),
             reduce_motion: ReduceMotion::default(),
             text_renderer: TextRenderer::default(),
             renderer: Renderer::default(),
-            terminal_font: 3,
+            terminal_font: 1,
             ui_font: 0,
             code_font: 0,
             ui_font_name: String::new(),
@@ -539,12 +539,12 @@ fn is_valid_theme_id(id: &str) -> bool {
 fn theme_id(id: &str) -> String {
     let trimmed = id.trim();
     if trimmed.is_empty() || trimmed == opencode_ui::themes::CONTRAST {
-        return opencode_ui::themes::DEFAULT.to_owned();
+        return opencode_ui::themes::DEFAULT_PREF.to_owned();
     }
     if opencode_ui::themes::all().iter().any(|t| t.id == trimmed) || is_valid_theme_id(trimmed) {
         return trimmed.to_owned();
     }
-    opencode_ui::themes::DEFAULT.to_owned()
+    opencode_ui::themes::DEFAULT_PREF.to_owned()
 }
 
 /// The preferences, from memory (the boot packet before the first frame): Desktop's

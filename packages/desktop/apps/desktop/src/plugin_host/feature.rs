@@ -314,6 +314,17 @@ impl opencode_kernel::Feature<App> for PluginHostFeature {
         builder.register_overlay(
             opencode_kernel::OverlayRegistration::<App>::new("plugin.trust")
                 .with_render(crate::overlays::layer::PLUGIN_TOP, |s, cx| {
+                    let dialog_open = s.plugins.dialog.as_ref().is_some_and(|d| {
+                        d.plugin.as_ref() == "smore-openwork" && (d.id == "setup" || d.id == "signin")
+                    });
+                    let store_not_done = crate::storage::json("plugin.smore-openwork", "onboarding")
+                        .and_then(|v| v.get("stage")?.as_str().map(|st| st != "done"))
+                        .unwrap_or(false);
+                    if (dialog_open || store_not_done || crate::launch::onboarding::is_pending())
+                        && !crate::flag("--no-plugins")
+                    {
+                        return Vec::new();
+                    }
                     let p = &crate::palette::pal(s.dark(cx));
                     trust_dialog(s, p, cx)
                 })

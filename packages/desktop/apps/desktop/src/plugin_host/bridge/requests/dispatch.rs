@@ -26,10 +26,17 @@ fn open_draft_with_prompt(
         crate::servers::runtime::switch(app, key);
     }
     if !directory.is_empty() {
-        *app.default_dir = directory;
+        crate::launch::onboarding::complete_from_plugin();
+        *app.default_dir = directory.clone();
+        let server = crate::servers::runtime::active(app).clone();
+        crate::projects::home::add(app, &server, vec![directory.clone()], tx);
+        app.new_session_in(&directory, tx);
+    } else {
+        app.new_draft_tab(tx);
     }
-    app.new_draft_tab(tx);
-    app.composer.replace_text(prompt);
+    if !prompt.is_empty() {
+        app.composer.replace_text(prompt);
+    }
     tx.settle();
 }
 

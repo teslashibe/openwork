@@ -1,0 +1,2214 @@
+// S’more OpenWork built-in desktop plugin (`packages/desktop/plugins/smore-openwork`):
+// 1. S’more Field Guide theme (`ctx.AddTheme`)
+// 2. Full-window Welcome screen (`ctx.AddSlot` on `window.overlay`, `Desktop.dc.html`)
+// 3. 4-step Set-up modal (`ctx.AddDialog`, `DesktopBring` .. `DesktopFolder`)
+// 4. S’more account Sign-in / Sign-up dialog (`DesktopSignUp`, `DesktopSignIn`, `DesktopSignedIn`)
+// 5. Title-bar `S’more cloud` / `Sign in` item (`ctx.AddTitlebarItem`)
+// 6. Settings › Squad (`ctx.AddSettingsPage`) and timeline `Squad` card (`ctx.AddCodeBlock`)
+// 7. The S’more account: workspace, credits and the S’more model provider (`account_ui.js`)
+
+const plugin = require("@opencode/plugin");
+const ui = require("@opencode/ui");
+const theme = require("./theme");
+const { create: createCampScene } = require("./camp_scene");
+const parts = require("./parts");
+const migration = require("./migration");
+const providers = require("./providers");
+const smoreAuth = require("./auth");
+const squad = require("./squad");
+const accountUi = require("./account_ui");
+
+const DEFAULT_ONBOARDING = {
+    stage: "welcome",
+    account: "none",
+    email: "",
+    name: "",
+    connected: {},
+    customProviderName: "",
+    workspaceDir: "",
+};
+
+const DEFAULT_SQUAD = {
+    lead: "",
+    count: "4",
+    crew: "",
+    defaultModel: "",
+    effort: "high",
+};
+
+function toolCountSentence(count) {
+    const words = ["Zero", "One", "Two", "Three", "Four"];
+    const w = words[count] || String(count);
+    return `${w} ${count === 1 ? "tool" : "tools"} found on this Mac`;
+}
+
+function basenameOf(p) {
+    const trimmed = String(p || "").replace(/[\\/]+$/, "");
+    const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+    return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}
+
+function parentHintOf(p) {
+    const trimmed = String(p || "").replace(/[\\/]+$/, "");
+    const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+    if (idx <= 0) return "On this Mac";
+    const parent = basenameOf(trimmed.slice(0, idx));
+    return parent ? `In ${parent}` : "On this Mac";
+}
+
+module.exports = plugin.defineWindow((ctx) => {
+    const Store = ctx.GetService("Store");
+    const Dialog = ctx.GetService("Dialog");
+    const Layout = ctx.GetService("Layout");
+    const System = ctx.GetService("System");
+    const Browser = ctx.GetService("Browser");
+    const Workspace = ctx.GetService("Workspace");
+    const Process = ctx.GetService("Process");
+    const Http = ctx.GetService("Http");
+    const Server = ctx.GetService("Server");
+    const Secrets = ctx.GetService("Secrets");
+    const Models = ctx.GetService("Models");
+    const Composer = ctx.GetService("Composer");
+    const Tabs = ctx.GetService("Tabs");
+    const Toast = ctx.GetService("Toast");
+    const App = ctx.GetService("App");
+
+    // The moving camp scene (camp_scene.js): `campScene(view, { placement })` is the node, and its status goes in a Memo version.
+    const campScene = createCampScene(ctx);
+    function getCampImageState(view) {
+        return campScene.state(view);
+    }
+
+    const onboardingStore = Store.Value("onboarding", DEFAULT_ONBOARDING);
+    const squadStore = Store.Value("squad", DEFAULT_SQUAD);
+    const changed = ctx.CreateSignal();
+
+    // Host-owned text editors (order kept deterministic across hot reloads).
+    const authNameEditor = ctx.CreateEditor("");
+    const authEmailEditor = ctx.CreateEditor("");
+    const authCodeEditor = ctx.CreateEditor("");
+    const veniceKeyEditor = ctx.CreateEditor("");
+    const connectKeyEditor = ctx.CreateEditor("");
+    const localAddrEditor = ctx.CreateEditor("http://localhost:11434");
+    const ownNameEditor = ctx.CreateEditor("");
+    const ownUrlEditor = ctx.CreateEditor("");
+    const ownKeyEditor = ctx.CreateEditor("");
+    const repoUrlEditor = ctx.CreateEditor("");
+    const authSecondEditor = ctx.CreateEditor("");
+
+    // Ephemeral UI state for the Welcome & Set-up wizard.
+    const uiState = {
+        welcomeAuth: null, // null | "signup" | "signin"
+        // The sign-in form: which page shows, and whether a request is out.
+        authStep: "email", // "email" | "code" | "second" | "setup" | "workspace"
+        authBusy: false,
+        authError: "",
+        authEmail: "",
+        authCool: 0, // seconds until the code can be sent again
+        authBackup: false, // the second step takes a backup code
+        step: "bring", // "bring" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
+        prov: "anti",
+        moreOpen: false,
+        kinds: { ins: true, skills: true, tools: true, sess: true },
+        scanned: false,
+        tools: migration.FALLBACK_TOOLS,
+        claudeAuth: { found: true, email: "" },
+        bringDone: 0,
+        bringTotal: 0,
+        region: "intl",
+        localStatus: {
+            ollama: { running: false, models: 0, list: [], checked: false },
+            lm: { running: false, models: 0, list: [], checked: false },
+        },
+        oauthUrl: "",
+        oauthAttemptId: "",
+        oauthServerId: "",
+        connectBusy: false,
+        connectError: "",
+        dirMode: "new", // "new" | "folder" | "clone"
+        pickedFolder: "",
+        openingApp: false,
+        forcedScreenApplied: false,
+    };
+
+    let disposed = false;
+    let oauthPollHandle = null;
+    let bringTickHandle = null;
+    let autoDialogScheduled = false;
+    let authCoolHandle = null;
+
+    function stopTimers() {
+        if (oauthPollHandle != null) {
+            task.cancel(oauthPollHandle);
+            oauthPollHandle = null;
+        }
+        if (bringTickHandle != null) {
+            task.cancel(bringTickHandle);
+            bringTickHandle = null;
+        }
+    }
+
+    ctx.Disposing.Connect(() => {
+        disposed = true;
+        stopTimers();
+        if (authCoolHandle != null) {
+            task.cancel(authCoolHandle);
+            authCoolHandle = null;
+        }
+    });
+
+    function readOnboarding() {
+        return Object.assign({}, DEFAULT_ONBOARDING, onboardingStore.Get() || {});
+    }
+
+    function updateOnboarding(patch) {
+        const cur = readOnboarding();
+        const next = Object.assign({}, cur, patch);
+        if (patch && patch.connected) {
+            next.connected = Object.assign({}, cur.connected || {}, patch.connected);
+        }
+        onboardingStore.Set(next);
+        changed.Fire();
+        return next;
+    }
+
+    function readSquad() {
+        return Object.assign({}, DEFAULT_SQUAD, squadStore.Get() || {});
+    }
+
+    function updateSquad(patch) {
+        const next = Object.assign({}, readSquad(), patch);
+        squadStore.Set(next);
+        changed.Fire();
+        return next;
+    }
+
+    function bump() {
+        changed.Fire();
+    }
+
+    // Scan local Mac tools (`~/.claude`, `~/.codex`, `~/.config/opencode`) and existing server integrations.
+    function ensureScanned() {
+        if (uiState.scanned) return;
+        uiState.scanned = true;
+        task.spawn(async () => {
+            const [scanRes, serverConn] = await Promise.all([
+                migration.scanMacToolsAsync(Process),
+                providers.readConnectedServerProvidersAsync(Server),
+            ]);
+            if (disposed) return;
+            uiState.tools = scanRes.tools;
+            uiState.claudeAuth = scanRes.claudeAuth;
+            if (Object.keys(serverConn).length > 0) {
+                updateOnboarding({ connected: serverConn });
+            } else {
+                bump();
+            }
+        });
+    }
+
+    // Optional `--openwork-screen=<name>` launch override for headless visual verification (`--snap` / `--tree`).
+    const forcedScreen = App && typeof App.Arg === "function" ? App.Arg("openwork-screen") : null;
+    if (!forcedScreen) {
+        task.spawn(async () => {
+            await providers.seedOpenWorkDefaultsAsync(Process);
+        });
+    }
+
+    // The S’more account on this Mac. The session is in the keychain; the store only remembers
+    // whose it is, so it is checked against the server at launch.
+    const session = smoreAuth.create(
+        { Http, Secrets, Process },
+        App && typeof App.Arg === "function" ? App.Arg("openwork-auth-origin") : "",
+    );
+    // The account's workspace, credits and models (`account_ui.js`). It registers Settings ›
+    // S’more account ahead of Squad, so the account comes first in the list.
+    const smoreAccount = accountUi.install(ctx, {
+        session,
+        screen: forcedScreen,
+        changed,
+        readOnboarding,
+        updateOnboarding,
+        signIn() {
+            startAuth("signin");
+            Dialog.Open("signin");
+        },
+    });
+    if (!forcedScreen) {
+        task.spawn(async () => {
+            const who = await session.account();
+            if (disposed) return;
+            const st = readOnboarding();
+            if (who.ok && (st.account !== "in" || st.email !== who.email)) {
+                updateOnboarding({ account: "in", email: who.email, name: who.name || st.name || "" });
+            } else if (!who.ok && who.reason === "signed_out" && st.account === "in") {
+                updateOnboarding({ account: "none", email: "" });
+            }
+            // Signed in, or S’more could not be reached and the last launch was signed in: read
+            // the workspace. A sign-in that ended while the app was closed is cleared up.
+            if (who.ok || (who.reason !== "signed_out" && st.account === "in")) {
+                await smoreAccount.signedIn(false);
+            } else if (who.reason === "signed_out" && st.account === "in") {
+                await smoreAccount.signedOut();
+            }
+        });
+    }
+    // What kind of account screen `--openwork-screen` asked for, "" for any other screen.
+    let accountScreen = "";
+    if (forcedScreen && !uiState.forcedScreenApplied) {
+        uiState.forcedScreenApplied = true;
+        uiState.scanned = true;
+        uiState.claudeAuth = { found: true, email: "dana@larkfield.example" };
+        // The account's own screens, and a sample account behind every signed-in screen.
+        accountScreen = smoreAccount.showScreen(
+            forcedScreen,
+            !/^(welcome|signup|signin)/.test(forcedScreen) && !forcedScreen.endsWith("-no-account"),
+        );
+        if (accountScreen === "page" || accountScreen === "dialog" || accountScreen === "dock") {
+            const signedOutScreen = forcedScreen === "settings-account-out";
+            updateOnboarding({
+                stage: "done",
+                account: signedOutScreen ? "none" : "in",
+                email: signedOutScreen ? "" : "dana@larkfield.example",
+                name: signedOutScreen ? "" : "Dana Kim",
+                connected: { venice: true },
+            });
+            if (accountScreen === "dock") {
+                task.defer(() => {
+                    if (!disposed) {
+                        Layout.NewDraft("/tmp/OpenWork");
+                    }
+                });
+            }
+        } else if (forcedScreen === "welcome") {
+            updateOnboarding({ stage: "welcome", account: "none" });
+        } else if (forcedScreen.startsWith("signup") || forcedScreen.startsWith("signin")) {
+            updateOnboarding({ stage: "welcome", account: "none" });
+            uiState.welcomeAuth = forcedScreen.startsWith("signup") ? "signup" : "signin";
+            uiState.authEmail = "dana@larkfield.example";
+            authEmailEditor.SetText("dana@larkfield.example");
+            if (uiState.welcomeAuth === "signup") {
+                authNameEditor.SetText("Dana Kim");
+            }
+            if (forcedScreen.endsWith("-code")) {
+                uiState.authStep = "code";
+                uiState.authCool = 30;
+                authCodeEditor.SetText("482");
+            } else if (forcedScreen === "signin-second" || forcedScreen === "signin-wrong") {
+                uiState.authStep = "second";
+                if (forcedScreen === "signin-wrong") {
+                    uiState.authError = smoreAuth.messageFor({ reason: "code_wrong", attemptsLeft: 4 });
+                }
+            } else if (forcedScreen === "signin-backup") {
+                uiState.authStep = "second";
+                uiState.authBackup = true;
+            } else if (forcedScreen === "signin-setup") {
+                uiState.authStep = "setup";
+            } else if (forcedScreen === "signin-workspace") {
+                uiState.authStep = "workspace";
+            }
+        } else if (forcedScreen === "done" || forcedScreen === "done-no-account") {
+            const noAcct = forcedScreen === "done-no-account";
+            updateOnboarding({
+                stage: "done",
+                account: noAcct ? "none" : "in",
+                email: noAcct ? "" : "dana@larkfield.example",
+                connected: { venice: true },
+            });
+        } else if (forcedScreen.startsWith("settings-")) {
+            const page = forcedScreen.slice(9);
+            updateOnboarding({
+                stage: "done",
+                account: "in",
+                email: "dana@larkfield.example",
+                connected: { venice: true },
+            });
+            task.defer(() => {
+                if (!disposed) {
+                    Layout.OpenSettings(page);
+                }
+            });
+        } else {
+            const noAcct = forcedScreen.endsWith("-no-account");
+            const clean = noAcct ? forcedScreen.replace(/-no-account$/, "") : forcedScreen;
+            const withVenice = ["work", "folder"].includes(clean);
+            updateOnboarding({
+                stage: "setup",
+                account: noAcct ? "none" : "in",
+                email: noAcct ? "" : "dana@larkfield.example",
+                connected: withVenice ? { venice: true } : {},
+            });
+            if (clean === "models-more") {
+                uiState.step = "models";
+                uiState.moreOpen = true;
+            } else if (clean === "connect-ollama-up") {
+                uiState.step = "connect";
+                uiState.prov = "ollama";
+                localAddrEditor.SetText("http://localhost:11434");
+                uiState.localStatus.ollama = {
+                    running: true,
+                    models: 3,
+                    list: ["qwen3:8b", "llama3.3", "deepseek-r1"],
+                    checked: true,
+                };
+            } else if (clean.startsWith("connect-")) {
+                uiState.step = "connect";
+                uiState.prov = clean.slice(8);
+                if (uiState.prov === "lm") {
+                    localAddrEditor.SetText("http://localhost:1234");
+                } else if (uiState.prov === "ollama") {
+                    localAddrEditor.SetText("http://localhost:11434");
+                }
+            } else {
+                uiState.step = clean;
+            }
+            if (clean === "bringing") {
+                uiState.bringTotal = 166;
+                uiState.bringDone = 118;
+            } else if (clean === "brought") {
+                uiState.bringTotal = 166;
+                uiState.bringDone = 166;
+            }
+        }
+    }
+
+    function openSetupAt(stepName) {
+        ensureScanned();
+        uiState.step = stepName || "bring";
+        uiState.connectError = "";
+        updateOnboarding({ stage: "setup" });
+        task.defer(() => {
+            if (!disposed && !Dialog.IsOpen("setup")) {
+                Dialog.Open("setup");
+            }
+        });
+    }
+
+    // Probe local Ollama (`localhost:11434`) or LM Studio (`localhost:1234`).
+    function probeLocal(kind) {
+        const addr = localAddrEditor.Text().trim() || (kind === "ollama" ? "http://localhost:11434" : "http://localhost:1234");
+        task.spawn(async () => {
+            const res = await providers.probeLocalServerAsync(Http, kind, addr);
+            if (disposed) return;
+            uiState.localStatus[kind] = {
+                running: res.running,
+                models: res.models,
+                list: res.list,
+                checked: true,
+            };
+            bump();
+        });
+    }
+
+    // Start browser OAuth flow and poll completion in the background.
+    function beginBrowserFlow(flowKey) {
+        stopTimers();
+        uiState.step = "connect";
+        uiState.prov = flowKey;
+        uiState.oauthUrl = "";
+        uiState.oauthAttemptId = "";
+        uiState.connectError = "";
+        bump();
+
+        task.spawn(async () => {
+            const started = await providers.startBrowserOAuthAsync({ Server, System }, flowKey);
+            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+            uiState.oauthUrl = started.url;
+            uiState.oauthAttemptId = started.attemptId;
+            uiState.oauthServerId = started.serverId;
+            bump();
+
+            if (started.attemptId) {
+                const pollOnce = () => {
+                    oauthPollHandle = task.delay(1.5, () => {
+                        task.spawn(async () => {
+                            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+                            const status = await providers.pollBrowserOAuthAsync(Server, started.serverId, started.attemptId);
+                            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+                            if (status.done) {
+                                if (status.ok) {
+                                    const acctKey = flowKey === "claudeweb" ? "claude" : flowKey;
+                                    updateOnboarding({ connected: { [acctKey]: true } });
+                                    uiState.step = "models";
+                                    bump();
+                                } else {
+                                    uiState.connectError = "Sign-in did not complete, try opening the browser link again";
+                                    bump();
+                                }
+                            } else {
+                                pollOnce();
+                            }
+                        });
+                    });
+                };
+                pollOnce();
+            }
+        });
+    }
+
+    // Step 1 copy-only migration runner with smooth progress updates.
+    function runBringOver() {
+        const total = migration.countSelectedItems(uiState.tools, uiState.kinds);
+        if (total <= 0) {
+            uiState.step = "models";
+            bump();
+            return;
+        }
+        stopTimers();
+        uiState.step = "bringing";
+        uiState.bringTotal = total;
+        uiState.bringDone = 0;
+        bump();
+
+        let copyFinished = false;
+        const stepChunk = Math.max(1, Math.ceil(total / 10));
+        const tick = () => {
+            bringTickHandle = task.delay(0.14, () => {
+                if (disposed || uiState.step !== "bringing") return;
+                const cap = copyFinished ? total : Math.max(1, total - stepChunk);
+                const next = Math.min(cap, uiState.bringDone + stepChunk);
+                uiState.bringDone = next;
+                if (copyFinished && next >= total) {
+                    uiState.bringDone = total;
+                    uiState.step = "brought";
+                    bump();
+                } else {
+                    bump();
+                    tick();
+                }
+            });
+        };
+        tick();
+
+        task.spawn(async () => {
+            await migration.importMacToolsAsync(Process, uiState.kinds);
+            if (disposed) return;
+            copyFinished = true;
+        });
+    }
+
+    // 1. Register S’more theme (`DesktopTheme.dc.html`).
+    ctx.AddTheme(theme.THEME_SPEC);
+
+    // 2. Title-bar `S’more cloud` / `Sign in` link (`DesktopFirst.dc.html` & `DesktopFirstNoAccount.dc.html`).
+    function runTitlebarCloudOrSignIn() {
+        const st = readOnboarding();
+        if (st.account === "in") {
+            System.OpenExternal("https://app.makesmores.com");
+        } else {
+            startAuth("signin");
+            Dialog.Open("signin");
+        }
+    }
+
+    const titlebarItem = ctx.AddTitlebarItem({
+        id: "cloud",
+        alwaysInTitlebar: true,
+        show() {
+            // Rendered visibly with text at `titlebar.end` below so `S’more cloud` / `Sign in`
+            // is always readable without hovering an icon pill.
+            return null;
+        },
+        run() {
+            runTitlebarCloudOrSignIn();
+        },
+    });
+
+    ctx.AddSlot({
+        id: "cloud-link",
+        at: "titlebar.end",
+        order: 99,
+        render(view) {
+            const st = readOnboarding();
+            if (st.stage === "welcome") {
+                return null;
+            }
+            const ver = `${onboardingStore.Version()}:${changed.Version()}`;
+            return view.Memo("smore-titlebar-link", ver, () =>
+                st.account === "in"
+                    ? ui.button({
+                        key: "smore-titlebar-cloud",
+                        text: "S’more cloud",
+                        icon: "arrow-up-right",
+                        size: "small",
+                        variant: "ghost",
+                        onPress: view.Handler(() => runTitlebarCloudOrSignIn()),
+                    })
+                    : ui.button({
+                        key: "smore-titlebar-signin",
+                        text: "Sign in",
+                        size: "small",
+                        variant: "ghost",
+                        onPress: view.Handler(() => runTitlebarCloudOrSignIn()),
+                    }),
+            );
+        },
+    });
+
+    changed.Connect(() => {
+        titlebarItem.Refresh();
+    });
+
+    // S’more sign-in, in the app (`DesktopSignUp.dc.html`, `DesktopSignIn.dc.html`): the email,
+    // the emailed code, then the account's second step when it has one. `auth.js` talks to
+    // S’more; this only moves between pages and shows what came back.
+    function startAuth(mode) {
+        uiState.welcomeAuth = mode;
+        uiState.authStep = "email";
+        uiState.authBusy = false;
+        uiState.authError = "";
+        uiState.authBackup = false;
+        authCodeEditor.SetText("");
+        authSecondEditor.SetText("");
+        session.forgetSignIn();
+        bump();
+    }
+
+    function tickAuthCool() {
+        if (authCoolHandle != null) {
+            task.cancel(authCoolHandle);
+            authCoolHandle = null;
+        }
+        if (disposed || uiState.authCool <= 0) return;
+        authCoolHandle = task.delay(1, () => {
+            authCoolHandle = null;
+            uiState.authCool = Math.max(0, uiState.authCool - 1);
+            bump();
+            tickAuthCool();
+        });
+    }
+
+    function authFailed(result) {
+        uiState.authBusy = false;
+        uiState.authError = smoreAuth.messageFor(result);
+        if (result.reason === "start_again") {
+            uiState.authStep = "email";
+            uiState.authBackup = false;
+        }
+        bump();
+    }
+
+    function authSendCode(mode) {
+        if (uiState.authBusy) return;
+        const email = authEmailEditor.Text().trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+            uiState.authError = smoreAuth.messageFor({ reason: "email" });
+            bump();
+            return;
+        }
+        uiState.authBusy = true;
+        uiState.authError = "";
+        bump();
+        task.spawn(async () => {
+            const result = await session.sendCode(email, mode);
+            if (disposed) return;
+            if (!result.ok) {
+                authFailed(result);
+                return;
+            }
+            uiState.authBusy = false;
+            uiState.authEmail = email;
+            uiState.authStep = "code";
+            uiState.authCool = result.resendAfter;
+            authCodeEditor.SetText("");
+            bump();
+            tickAuthCool();
+        });
+    }
+
+    // The sign-in is done: the form goes back to its first page and the caller carries on.
+    function authDone(onSignedIn) {
+        uiState.welcomeAuth = null;
+        uiState.authStep = "email";
+        uiState.authBusy = false;
+        uiState.authError = "";
+        uiState.authCool = 0;
+        authCodeEditor.SetText("");
+        authSecondEditor.SetText("");
+        bump();
+        onSignedIn();
+    }
+
+    // This Mac has its device token. The person's workspaces are read next: with more than one,
+    // the form's last page asks where to (`DesktopSignInWorkspace`); with one, it is used.
+    async function authFinish(onSignedIn) {
+        const who = await session.account();
+        if (disposed) return;
+        const email = who.ok ? who.email : uiState.authEmail;
+        const name = who.ok && who.name ? who.name : authNameEditor.Text().trim();
+        updateOnboarding({ account: "in", email, name });
+        await smoreAccount.signedIn(true);
+        if (disposed) return;
+        const found = smoreAccount.state();
+        if (found.phase === "choosing" && found.workspaces.length > 1) {
+            uiState.authStep = "workspace";
+            uiState.authBusy = false;
+            uiState.authError = "";
+            bump();
+            return;
+        }
+        authDone(onSignedIn);
+    }
+
+    function authVerify(mode, onSignedIn) {
+        if (uiState.authBusy) return;
+        const code = authCodeEditor.Text().replace(/\D/g, "");
+        if (code.length !== 6) {
+            uiState.authError = "Enter the six-digit code from the email";
+            bump();
+            return;
+        }
+        uiState.authBusy = true;
+        uiState.authError = "";
+        bump();
+        task.spawn(async () => {
+            const zone = typeof Intl === "object" && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
+            const result = await session.verifyCode(uiState.authEmail, code, {
+                mode,
+                name: mode === "signup" ? authNameEditor.Text().trim() : "",
+                timeZone: zone || "",
+            });
+            if (disposed) return;
+            authCodeEditor.SetText("");
+            if (!result.ok) {
+                authFailed(result);
+                return;
+            }
+            if (result.next === "done") {
+                await authFinish(onSignedIn);
+                return;
+            }
+            uiState.authBusy = false;
+            uiState.authStep = result.next === "two_step" ? "second" : "setup";
+            uiState.authBackup = false;
+            authSecondEditor.SetText("");
+            bump();
+        });
+    }
+
+    function authSecond(onSignedIn) {
+        if (uiState.authBusy) return;
+        const typed = authSecondEditor.Text().trim();
+        const complete = uiState.authBackup
+            ? typed.replace(/[\s-]/g, "").length >= 8
+            : typed.replace(/\D/g, "").length === 6;
+        if (!complete) {
+            uiState.authError = uiState.authBackup
+                ? "Enter one of your backup codes"
+                : "Enter the six-digit code from your authenticator app";
+            bump();
+            return;
+        }
+        uiState.authBusy = true;
+        uiState.authError = "";
+        bump();
+        task.spawn(async () => {
+            const result = await session.secondStep(typed, uiState.authBackup);
+            if (disposed) return;
+            authSecondEditor.SetText("");
+            if (!result.ok) {
+                authFailed(result);
+                return;
+            }
+            await authFinish(onSignedIn);
+        });
+    }
+
+    // "Email" and "Step 1 of 3" over one bar per step, the bars filled up to the current step.
+    function renderAuthProgress(mode) {
+        // The workspace page is the last step of a sign-in that has one.
+        const names =
+            uiState.authStep === "workspace"
+                ? ["Email", "Email code", smoreAccount.text("whereTo.step")]
+                : mode === "signup"
+                    ? ["Email", "Email code"]
+                    : ["Email", "Email code", "Second step"];
+        const at = uiState.authStep === "email" ? 0 : uiState.authStep === "code" ? 1 : 2;
+        return ui.col({ key: "smore-auth-progress", w: "full", gap: 8, role: "group", label: "Sign-in steps" }, [
+            ui.row({ w: "full", align: "center" }, [
+                ui.text(names[at], { size: 13, weight: "medium", lineHeight: 20, color: "text-strong" }),
+                ui.spacer({ grow: 1 }),
+                ui.text(`Step ${at + 1} of ${names.length}`, { size: 13, lineHeight: 20, color: "text-weak", tabular: true }),
+            ]),
+            ui.row(
+                { w: "full", h: 24, gap: 8, align: "center" },
+                names.map((_name, i) =>
+                    ui.box({ key: `smore-auth-bar-${i}`, grow: 1, h: 4, radius: 2, fill: i <= at ? "text-strong" : "border-weak" }),
+                ),
+            ),
+        ]);
+    }
+
+    function authField(key, label, editor, hint, extra) {
+        return ui.col({ w: "full", gap: 6 }, [
+            ui.text(label, { size: 13, weight: "medium", lineHeight: 16, color: "text-strong" }),
+            ui.field(Object.assign({ key, editor, size: "large", w: "full", h: 40, label }, extra || {})),
+            hint ? ui.text(hint, { size: 12, lineHeight: 16, color: "text-weak", mt: -2 }) : null,
+        ]);
+    }
+
+    function authLink(key, text, onPress) {
+        return ui.button({ key, text, variant: "ghost", size: "small", onPress });
+    }
+
+    // One page of the form. `compact` is the dialog: the same fields under a smaller heading.
+    function renderAuthForm(view, mode, compact, onSignedIn) {
+        const step = uiState.authStep;
+        const busy = uiState.authBusy;
+        const isSignup = mode === "signup";
+        const sendCode = view.Handler(() => authSendCode(mode));
+        const verify = view.Handler(() => authVerify(mode, onSignedIn));
+        const second = view.Handler(() => authSecond(onSignedIn));
+        const heading =
+            step === "workspace"
+                ? smoreAccount.text("whereTo.title")
+                : step === "code"
+                ? "Check your email"
+                : step === "second"
+                    ? "Second step"
+                    : step === "setup"
+                        ? "Set up two-step sign-in first"
+                        : isSignup
+                            ? "Get started for free"
+                            : "Sign in to S’more";
+        const lede =
+            step === "workspace"
+                ? smoreAccount.text("whereTo.line")
+                : step === "code"
+                ? `We sent a code to ${uiState.authEmail || "your email"}`
+                : step === "second"
+                    ? uiState.authBackup
+                        ? "Enter one of your backup codes"
+                        : "Enter the code from your authenticator app"
+                    : step === "setup"
+                        ? "Your workspace asks for it, and you set it up in the web app"
+                        : "To use S’more OpenWork on this Mac";
+        const cool = uiState.authCool;
+
+        let fields = null;
+        let action = null;
+        let links = null;
+        if (step === "email") {
+            fields = ui.col({ w: "full", gap: 20 }, [
+                isSignup ? authField("smore-auth-name", "Your name", authNameEditor, "", { placeholder: "Dana Kim" }) : null,
+                authField("smore-auth-email", "Work email", authEmailEditor, "We’ll email you a six-digit code", {
+                    placeholder: "dana@larkfield.example",
+                    disabled: busy,
+                    onSubmit: sendCode,
+                }),
+            ]);
+            action = ui.button({ key: "smore-auth-continue", text: "Continue", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: sendCode });
+            links = ui.row({ gap: 2, align: "center" }, [
+                ui.text(isSignup ? "Have an account?" : "New here?", { size: 13, lineHeight: 20, color: "text-weak" }),
+                authLink(
+                    "smore-auth-switch",
+                    isSignup ? "Sign in" : "Get started for free",
+                    view.Handler(() => startAuth(isSignup ? "signin" : "signup")),
+                ),
+            ]);
+        } else if (step === "code") {
+            fields = authField("smore-auth-code", "Six-digit code", authCodeEditor, "Good for 10 minutes, or use the link in the email", {
+                mono: true,
+                disabled: busy,
+                onSubmit: verify,
+            });
+            action = ui.button({ key: "smore-auth-verify", text: "Verify", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: verify });
+            links = ui.row({ gap: 12, align: "center" }, [
+                cool > 0
+                    ? ui.text(`Send again in 0:${String(cool).padStart(2, "0")}`, { size: 13, lineHeight: 20, color: "text-weak", tabular: true })
+                    : authLink("smore-auth-resend", "Send it again", sendCode),
+                authLink(
+                    "smore-auth-other-email",
+                    "Use a different email",
+                    view.Handler(() => startAuth(mode)),
+                ),
+            ]);
+        } else if (step === "workspace") {
+            fields = smoreAccount.workspacePicker(view, () => authDone(onSignedIn));
+        } else if (step === "second") {
+            fields = authField(
+                "smore-auth-second",
+                uiState.authBackup ? "Backup code" : "Six-digit code",
+                authSecondEditor,
+                "",
+                { mono: true, disabled: busy, onSubmit: second },
+            );
+            action = ui.button({ key: "smore-auth-second-verify", text: "Verify", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: second });
+            links = ui.row({ gap: 12, align: "center" }, [
+                authLink(
+                    "smore-auth-backup",
+                    uiState.authBackup ? "Use your authenticator app" : "Use a backup code",
+                    view.Handler(() => {
+                        uiState.authBackup = !uiState.authBackup;
+                        uiState.authError = "";
+                        authSecondEditor.SetText("");
+                        bump();
+                    }),
+                ),
+            ]);
+        } else {
+            action = ui.button({
+                key: "smore-auth-open-web",
+                text: "Open S’more in your browser",
+                variant: "primary",
+                size: "large",
+                w: "full",
+                onPress: view.Handler(() => System.OpenExternal(`${smoreAuth.PRODUCTION_ORIGIN}/app/sign-in`)),
+            });
+            links = ui.row({ gap: 12, align: "center" }, [
+                authLink("smore-auth-restart", "Start again", view.Handler(() => startAuth(mode))),
+            ]);
+        }
+
+        return ui.col({ key: `smore-auth-form-${step}`, w: "full", gap: compact ? 16 : 22 }, [
+            ui.col({ gap: 4 }, [
+                ui.text(heading, {
+                    size: compact ? 18 : 30,
+                    weight: "medium",
+                    lineHeight: compact ? 26 : 36,
+                    tracking: compact ? -0.2 : -0.6,
+                    color: "text-strong",
+                }),
+                ui.text(lede, { size: 14, lineHeight: 20, color: "text-weak", wrap: true }),
+            ]),
+            fields,
+            uiState.authError
+                ? ui.text(uiState.authError, { size: 13, lineHeight: 18, color: "status-danger", role: "alert", wrap: true })
+                : null,
+            action,
+            links,
+        ]);
+    }
+
+    // 3. Full-window Welcome overlay (`Desktop.dc.html` on `window.overlay`).
+    ctx.AddSlot({
+        id: "welcome",
+        at: "window.overlay",
+        order: 1,
+        render(view) {
+            const st = readOnboarding();
+            if (forcedScreen && !uiState.forcedRouteDispatched) {
+                if (forcedScreen === "done" || forcedScreen === "done-no-account") {
+                    uiState.forcedRouteDispatched = true;
+                    task.defer(() => {
+                        if (!disposed) {
+                            Layout.NewDraft("/tmp/OpenWork");
+                        }
+                    });
+                } else if (forcedScreen.startsWith("settings-") && !accountScreen) {
+                    const page = forcedScreen.slice(9);
+                    uiState.forcedRouteDispatched = true;
+                    task.defer(() => {
+                        if (!disposed) {
+                            Layout.OpenSettings(page);
+                        }
+                    });
+                }
+            }
+            if (st.stage === "setup" && !autoDialogScheduled && !Dialog.IsOpen("setup")) {
+                autoDialogScheduled = true;
+                task.defer(() => {
+                    autoDialogScheduled = false;
+                    if (!disposed && readOnboarding().stage === "setup" && !Dialog.IsOpen("setup")) {
+                        ensureScanned();
+                        Dialog.Open("setup");
+                    }
+                });
+            }
+            if (st.stage !== "welcome") {
+                return null;
+            }
+            const camp = getCampImageState(view);
+            const ver = `${onboardingStore.Version()}:${changed.Version()}:${view.dark ? "d" : "l"}:${camp.status}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
+            return view.Memo("welcome-overlay", ver, () =>
+                ui.box(
+                    {
+                        key: "smore-welcome-splash",
+                        w: "full",
+                        h: "full",
+                        fill: uiState.welcomeAuth && !view.dark ? "#F5F4EE" : "bg-base",
+                        clip: true,
+                    },
+                    [
+                        // Winter camp illustration pinned across the bottom of the window (`Desktop.dc.html` `.oc-art` 1440x760).
+                        // The sign-in page has no scene (`SignIn.dc.html`: `.si-art` shows on sign-up only).
+                        camp.id && uiState.welcomeAuth !== "signin"
+                            ? campScene(view, { placement: uiState.welcomeAuth === "signup" ? "signup" : "welcome" })
+                            : null,
+                        // Top wordmark bar + centered welcome card.
+                        ui.col({ w: "full", h: "full", align: "center", raise: true }, [
+                            ui.row({ w: "full", h: 64, px: 24, align: "center", shrink: false }, [
+                                parts.flameWordmark(),
+                                ui.spacer({ grow: 1 }),
+                                uiState.welcomeAuth && uiState.authStep !== "workspace"
+                                    ? ui.button({
+                                        key: "smore-auth-back",
+                                        text: "Back",
+                                        variant: "ghost-muted",
+                                        onPress: view.Handler(() => {
+                                            uiState.welcomeAuth = null;
+                                            uiState.authError = "";
+                                            session.forgetSignIn();
+                                            bump();
+                                        }),
+                                    })
+                                    : null,
+                            ]),
+                            uiState.welcomeAuth
+                                ? ui.col({ key: "smore-auth-page", w: 480, maxW: 480, mt: 40, gap: 24, shrink: false }, [
+                                    renderAuthProgress(uiState.welcomeAuth),
+                                    ui.frame(
+                                        {
+                                            key: "smore-auth-plate",
+                                            w: "full",
+                                            pad: 8,
+                                            radius: 12,
+                                            direction: "col",
+                                            fill: view.dark ? "surface-2" : "#DCE4DA",
+                                        },
+                                        [
+                                            ui.frame(
+                                                {
+                                                    w: "full",
+                                                    pad: 32,
+                                                    radius: 6,
+                                                    direction: "col",
+                                                    border: "border-base",
+                                                    borderWidth: 1,
+                                                },
+                                                [renderAuthForm(view, uiState.welcomeAuth, false, () => openSetupAt("bring"))],
+                                            ),
+                                        ],
+                                    ),
+                                ])
+                                : ui.frame(
+                                {
+                                    key: "smore-welcome-card",
+                                    w: 440,
+                                    maxW: 440,
+                                    mt: 64,
+                                    pad: 24,
+                                    gap: 20,
+                                    direction: "col",
+                                    radius: 10,
+                                    fill: "surface-2",
+                                    border: "border-base",
+                                    borderWidth: 1,
+                                    role: "group",
+                                    label: "Welcome to S’more OpenWork",
+                                },
+                                [
+                                        ui.col({ gap: 6 }, [
+                                            ui.text("Welcome to S’more OpenWork", {
+                                                size: 20,
+                                                weight: "medium",
+                                                lineHeight: 28,
+                                                tracking: -0.3,
+                                                color: "text-strong",
+                                            }),
+                                            ui.text("The desktop app is free, no card needed", {
+                                                size: 13,
+                                                lineHeight: 20,
+                                                color: "text-weak",
+                                            }),
+                                        ]),
+                                        ui.col({ w: "full", gap: 8 }, [
+                                            ui.button({
+                                                key: "welcome-start-free",
+                                                text: "Get started for free",
+                                                variant: "primary",
+                                                w: "full",
+                                                autofocus: true,
+                                                onPress: view.Handler(() => startAuth("signup")),
+                                            }),
+                                            ui.button({
+                                                key: "welcome-sign-in",
+                                                text: "Sign in",
+                                                variant: "outline",
+                                                w: "full",
+                                                onPress: view.Handler(() => startAuth("signin")),
+                                            }),
+                                            ui.button({
+                                                key: "welcome-skip",
+                                                text: "Skip for now",
+                                                variant: "ghost",
+                                                w: "full",
+                                                onPress: view.Handler(() => {
+                                                    updateOnboarding({ account: "none", email: "" });
+                                                    openSetupAt("bring");
+                                                }),
+                                            }),
+                                        ]),
+                                    ],
+                            ),
+                            uiState.welcomeAuth === "signin" ? ui.spacer({ grow: 1 }) : null,
+                            uiState.welcomeAuth === "signin"
+                                ? ui.row({ h: 60, gap: 20, align: "center", shrink: false }, [
+                                    ui.text("© 2026 Zero Human Robot Corporation", { size: 12, lineHeight: 16, color: "text-weak" }),
+                                    ui.button({
+                                        text: "Terms",
+                                        variant: "ghost-muted",
+                                        size: "small",
+                                        onPress: view.Handler(() => System.OpenExternal("https://makesmores.com/terms")),
+                                    }),
+                                    ui.button({
+                                        text: "Privacy",
+                                        variant: "ghost-muted",
+                                        size: "small",
+                                        onPress: view.Handler(() => System.OpenExternal("https://makesmores.com/privacy")),
+                                    }),
+                                ])
+                                : null,
+                        ]),
+                    ],
+                ),
+            );
+        },
+    });
+
+    // 4. Standalone Sign-in dialog opened from the title bar or Step 2 (`DesktopSignIn.dc.html`).
+    ctx.AddDialog({
+        id: "signin",
+        title: "Sign in to S’more",
+        size: "normal",
+        render(view) {
+            const ver = `${changed.Version()}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
+            return view.Memo("signin-dialog", ver, () =>
+                ui.col({ w: "full", pad: 20, gap: 16 }, [
+                    renderAuthProgress(uiState.welcomeAuth || "signin"),
+                    renderAuthForm(view, uiState.welcomeAuth || "signin", true, () => {
+                        Dialog.Close();
+                        Toast.Success("Signed in to S’more", "S’more cloud is ready");
+                        if (readOnboarding().stage === "setup") {
+                            task.defer(() => Dialog.Open("setup"));
+                        }
+                    }),
+                ]),
+            );
+        },
+    });
+
+    // Helper rendering one Step 2 provider row (`Connect` button or `Connected` badge).
+    function renderProviderRow(view, acct, isConnected) {
+        return parts.listRow({
+            key: `prov-row-${acct.key}`,
+            leading: parts.letterTile(acct.init, false),
+            title: acct.name,
+            description: acct.line,
+            right: isConnected
+                ? ui.badge({ text: "Connected", variant: "success" })
+                : ui.button({
+                    key: `prov-connect-${acct.key}`,
+                    text: "Connect",
+                    variant: "outline",
+                    onPress: view.Handler(() => {
+                        uiState.connectError = "";
+                        if (acct.key === "venice") {
+                            veniceKeyEditor.SetText("");
+                            uiState.step = "venice";
+                            bump();
+                            return;
+                        }
+                        if (acct.key === "claude") {
+                            if (uiState.claudeAuth && uiState.claudeAuth.found) {
+                                uiState.step = "connect";
+                                uiState.prov = "claude";
+                                bump();
+                            } else {
+                                beginBrowserFlow("claudeweb");
+                            }
+                            return;
+                        }
+                        const flow = providers.FLOWS[acct.key];
+                        if (flow && flow.kind === "browser") {
+                            beginBrowserFlow(acct.key);
+                            return;
+                        }
+                        if (flow && flow.kind === "local") {
+                            localAddrEditor.SetText(flow.defaultAddr);
+                            uiState.step = "connect";
+                            uiState.prov = acct.key;
+                            bump();
+                            probeLocal(acct.key);
+                            return;
+                        }
+                        connectKeyEditor.SetText("");
+                        ownNameEditor.SetText("");
+                        ownUrlEditor.SetText("");
+                        ownKeyEditor.SetText("");
+                        uiState.step = "connect";
+                        uiState.prov = acct.key;
+                        bump();
+                    }),
+                }),
+        });
+    }
+
+    // 5. The 4-step Set-up modal (`DesktopBring` .. `DesktopFolder`).
+    ctx.AddDialog({
+        id: "setup",
+        title: "S’more OpenWork set-up",
+        size: "large",
+        radius: 12,
+        onDismiss() {
+            if (readOnboarding().stage === "setup") {
+                updateOnboarding({ stage: "done" });
+                task.spawn(async () => {
+                    const prep = await migration.prepareWorkspaceFolderAsync(Process, { mode: "new" });
+                    if (!disposed && prep && prep.path) {
+                        updateOnboarding({ stage: "done", workspaceDir: prep.path });
+                        Layout.NewDraft(prep.path);
+                    }
+                });
+            }
+        },
+        render(view) {
+            ensureScanned();
+            const st = readOnboarding();
+            const sq = readSquad();
+            const step = uiState.step;
+            const ver = [
+                onboardingStore.Version(),
+                squadStore.Version(),
+                changed.Version(),
+                veniceKeyEditor.Version(),
+                connectKeyEditor.Version(),
+                localAddrEditor.Version(),
+                ownNameEditor.Version(),
+                ownUrlEditor.Version(),
+                ownKeyEditor.Version(),
+                repoUrlEditor.Version(),
+            ].join(":");
+
+            return view.Memo("setup-dialog", ver, () => {
+                const hasSmore = st.account === "in";
+                const conn = st.connected || {};
+                // S’more's models are there once a workspace is chosen, not at sign-in alone.
+                const anyModelReady =
+                    smoreAccount.state().phase === "ready" || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key]));
+                const totalItems = migration.countSelectedItems(uiState.tools, uiState.kinds);
+
+                // Compute header (`title`, `description`, `stepNumber`).
+                let headerTitle = "Bring your set-up over";
+                let headerLine = toolCountSentence(uiState.tools.length);
+                let stepNum = 1;
+
+                if (step === "bringing") {
+                    headerTitle = "Bringing it over";
+                    headerLine = "Copies only, your other tools stay as they are";
+                    stepNum = 1;
+                } else if (step === "brought") {
+                    headerTitle = "Your set-up is here";
+                    headerLine = `${uiState.bringTotal || totalItems} items copied, the originals are untouched`;
+                    stepNum = 1;
+                } else if (step === "models") {
+                    headerTitle = "Connect your models";
+                    headerLine = hasSmore
+                        ? "S’more is ready, add your own accounts any time"
+                        : "Connect an account, or sign in to S’more";
+                    stepNum = 2;
+                } else if (step === "venice") {
+                    headerTitle = "Connect your models";
+                    headerLine = "Venice opens beside this window";
+                    stepNum = 2;
+                } else if (step === "connect") {
+                    headerTitle = "Connect your models";
+                    const pv = providers.FLOWS[uiState.prov] || providers.FLOWS.anti;
+                    if (pv.kind === "local") {
+                        const up = Boolean(uiState.localStatus[pv.key] && uiState.localStatus[pv.key].running);
+                        headerLine = up ? `${pv.name} is running on this Mac` : `${pv.name}’s server isn’t running`;
+                    } else {
+                        headerLine = pv.line;
+                    }
+                    stepNum = 2;
+                } else if (step === "work") {
+                    headerTitle = "Squad";
+                    headerLine = "A lead model splits each request across team members";
+                    stepNum = 3;
+                } else if (step === "folder") {
+                    headerTitle = "Choose where to work";
+                    headerLine = "S’more works with the files in the folder you pick";
+                    stepNum = 4;
+                }
+
+                let bodyNodes = [];
+                let footerLeft = [];
+                let footerRight = [];
+
+                // ── STEP 1A: Bring your set-up over (`DesktopBring.dc.html`) ──────────────
+                if (step === "bring") {
+                    const toolRows = uiState.tools.map((t) =>
+                        parts.listRow({
+                            key: `found-${t.id}`,
+                            leading: parts.letterTile(t.init, false),
+                            title: t.name,
+                            description: migration.formatToolLine(t, null),
+                        }),
+                    );
+                    const kindDefs = [
+                        ["ins", "Instructions"],
+                        ["skills", "Skills"],
+                        ["tools", "Connected tools"],
+                        ["sess", "Past sessions"],
+                    ];
+                    bodyNodes = [
+                        parts.section("Found on this Mac", [
+                            parts.listCard("found-tools-list", toolRows),
+                        ]),
+                        parts.section("What to bring", [
+                            ui.row({ w: "full", gap: 20, wrap: true }, kindDefs.map(([k, label]) =>
+                                ui.checkbox({
+                                    key: `kind-check-${k}`,
+                                    text: label,
+                                    checked: Boolean(uiState.kinds[k]),
+                                    onChange: view.Handler((ev) => {
+                                        uiState.kinds[k] = Boolean(ev && ev.checked);
+                                        bump();
+                                    }),
+                                }),
+                            )),
+                        ]),
+                    ];
+                    footerLeft = [
+                        ui.button({
+                            key: "bring-start-fresh",
+                            text: "Start fresh",
+                            variant: "ghost",
+                            onPress: view.Handler(() => {
+                                uiState.step = "models";
+                                bump();
+                            }),
+                        }),
+                    ];
+                    footerRight = [
+                        ui.button({
+                            key: "bring-it-over",
+                            text: "Bring it over",
+                            variant: "primary",
+                            onPress: view.Handler(() => runBringOver()),
+                        }),
+                    ];
+                }
+
+                // ── STEP 1B: Bringing it over (`DesktopBringing.dc.html`) ─────────────────
+                else if (step === "bringing") {
+                    const tot = Math.max(1, uiState.bringTotal || totalItems || 1);
+                    const cur = Math.min(tot, uiState.bringDone);
+                    bodyNodes = [
+                        parts.section(`${cur} of ${tot} items`, [
+                            ui.progressBar({
+                                key: "bringing-progress",
+                                w: "full",
+                                value: cur,
+                                max: tot,
+                                label: "Items copied",
+                            }),
+                        ]),
+                    ];
+                    footerRight = [
+                        ui.button({
+                            key: "bringing-disabled",
+                            text: "Bringing it over",
+                            variant: "neutral",
+                            disabled: true,
+                        }),
+                    ];
+                }
+
+                // ── STEP 1C: Your set-up is here (`DesktopBrought.dc.html`) ───────────────
+                else if (step === "brought") {
+                    const copiedRows = uiState.tools
+                        .map((t) => {
+                            const line = migration.formatToolLine(t, uiState.kinds);
+                            if (!line) return null;
+                            return parts.listRow({
+                                key: `copied-${t.id}`,
+                                leading: parts.letterTile(t.init, false),
+                                title: t.name,
+                                description: line,
+                                right: ui.badge({ text: "Copied", variant: "success" }),
+                            });
+                        })
+                        .filter(Boolean);
+                    bodyNodes = [parts.listCard("copied-tools-list", copiedRows)];
+                    footerRight = [
+                        ui.button({
+                            key: "brought-continue",
+                            text: "Continue",
+                            variant: "primary",
+                            onPress: view.Handler(() => {
+                                uiState.step = "models";
+                                bump();
+                            }),
+                        }),
+                    ];
+                }
+
+                // ── STEP 2A: Connect your models (`DesktopModels.dc.html`) ────────────────
+                else if (step === "models") {
+                    const smoreLine = hasSmore
+                        ? (st.email ? `Signed in as ${st.email}` : "Signed in to your S’more account")
+                        : "Sign in to use S’more’s models";
+                    const smoreRow = parts.listRow({
+                        key: "prov-row-smore",
+                        leading: parts.flameTile(),
+                        title: "S’more",
+                        description: smoreLine,
+                        right: hasSmore
+                            ? ui.badge({ text: "Connected", variant: "success" })
+                            : ui.button({
+                                key: "prov-signin-smore",
+                                text: "Sign in",
+                                variant: "outline",
+                                onPress: view.Handler(() => {
+                                    startAuth("signin");
+                                    Dialog.Open("signin");
+                                }),
+                            }),
+                    });
+
+                    const primaryRows = [smoreRow].concat(
+                        providers.PRIMARY_ACCOUNTS.map((a) => renderProviderRow(view, a, Boolean(conn[a.key]))),
+                    );
+                    const moreRows = providers.MORE_ACCOUNTS.map((a) =>
+                        renderProviderRow(view, a, Boolean(conn[a.key])),
+                    );
+
+                    bodyNodes = [
+                        parts.listCard("models-primary-list", primaryRows),
+                        // `.oc-coll`: a chevron and a label that open the second list.
+                        ui.row({ w: "full" }, [
+                            ui.button({
+                                key: "models-more-ways",
+                                text: "More ways to connect",
+                                icon: uiState.moreOpen ? "chevron-down" : "chevron-right",
+                                variant: "ghost-muted",
+                                onPress: view.Handler(() => {
+                                    uiState.moreOpen = !uiState.moreOpen;
+                                    bump();
+                                }),
+                            }),
+                        ]),
+                        uiState.moreOpen ? parts.listCard("models-more-list", moreRows) : null,
+                    ];
+                    footerLeft = [
+                        ui.button({
+                            key: "models-back",
+                            text: "Back",
+                            variant: "ghost-muted",
+                            onPress: view.Handler(() => {
+                                uiState.step = "bring";
+                                bump();
+                            }),
+                        }),
+                    ];
+                    footerRight = [
+                        ui.button({
+                            key: "models-continue",
+                            text: "Continue",
+                            variant: "primary",
+                            disabled: !anyModelReady,
+                            onPress: view.Handler(() => {
+                                uiState.step = "work";
+                                bump();
+                            }),
+                        }),
+                    ];
+                }
+
+                // ── STEP 2B: Venice side-by-side browser flow (`DesktopVenice.dc.html`) ───
+                else if (step === "venice") {
+                    const submitVenice = view.Handler(async () => {
+                        const key = veniceKeyEditor.Text().trim();
+                        if (!key) {
+                            uiState.connectError = "Paste your Venice API key first";
+                            bump();
+                            return;
+                        }
+                        uiState.connectBusy = true;
+                        uiState.connectError = "";
+                        bump();
+                        const res = await providers.saveProviderKeyAsync(
+                            { Server, Process, Secrets },
+                            "venice",
+                            key,
+                            {
+                                id: "venice",
+                                name: "Venice",
+                                package: "@opencode/ai/providers/openai-compatible",
+                                baseURL: "https://api.venice.ai/api/v1",
+                                models: [
+                                    ["grok-4.7", "Grok 4.7"],
+                                    ["deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813"],
+                                    ["kimi-k3", "Kimi K3"],
+                                ],
+                            },
+                        );
+                        uiState.connectBusy = false;
+                        if (res.ok) {
+                            updateOnboarding({ connected: { venice: true } });
+                            uiState.step = "models";
+                            bump();
+                        } else {
+                            uiState.connectError = res.error || "Could not connect Venice";
+                            bump();
+                        }
+                    });
+
+                    bodyNodes = [
+                        parts.listCard("venice-card", [
+                            parts.listRow({
+                                key: "venice-open-row",
+                                leading: parts.letterTile("V", false),
+                                title: "Venice",
+                                description: "Sign up in the browser pane, then copy your key",
+                                right: ui.button({
+                                    key: "venice-open-btn",
+                                    text: "Open Venice",
+                                    variant: "outline",
+                                    onPress: view.Handler(async () => {
+                                        const url = "https://venice.ai/settings/api";
+                                        if (Browser && typeof Browser.Available === "function" && Browser.Available()) {
+                                            const tab = await Browser.OpenAsync({ url });
+                                            if (tab) return;
+                                        }
+                                        System.OpenExternal(url);
+                                    }),
+                                }),
+                            }),
+                            parts.listRow({
+                                key: "venice-key-row",
+                                title: "Venice API key",
+                                description: "Paste it here to finish",
+                                right: ui.field({
+                                    key: "venice-key-input",
+                                    editor: veniceKeyEditor,
+                                    secure: true,
+                                    placeholder: "••••••••••••",
+                                    w: 330,
+                                    onSubmit: submitVenice,
+                                }),
+                            }),
+                        ]),
+                        uiState.connectError
+                            ? ui.text(uiState.connectError, { size: 12, color: "status-danger", role: "alert" })
+                            : null,
+                    ];
+                    footerLeft = [
+                        ui.button({
+                            key: "venice-back",
+                            text: "Back",
+                            variant: "ghost-muted",
+                            onPress: view.Handler(() => {
+                                uiState.step = "models";
+                                uiState.connectError = "";
+                                bump();
+                            }),
+                        }),
+                    ];
+                    footerRight = [
+                        ui.button({
+                            key: "venice-connect-btn",
+                            text: "Connect Venice",
+                            variant: "primary",
+                            loading: uiState.connectBusy,
+                            onPress: submitVenice,
+                        }),
+                    ];
+                }
+
+                // ── STEP 2C: All 9 provider connect flows (`DesktopConnect*.dc.html`) ─────
+                else if (step === "connect") {
+                    const pv = providers.FLOWS[uiState.prov] || providers.FLOWS.anti;
+                    const loc = pv.kind === "local" ? (uiState.localStatus[pv.key] || { running: false, models: 0 }) : null;
+                    const up = Boolean(loc && loc.running);
+                    const hostLabel = (localAddrEditor.Text().trim() || pv.defaultAddr || "").replace(/^https?:\/\//, "");
+
+                    let statusText = pv.status || "";
+                    let badgeText = "";
+                    let badgeVariant = "neutral";
+                    if (pv.kind === "browser") {
+                        statusText = "Finish signing in there, this window moves on by itself";
+                        badgeText = "Waiting";
+                        badgeVariant = "neutral";
+                    } else if (pv.kind === "found") {
+                        statusText = uiState.claudeAuth && uiState.claudeAuth.email
+                            ? `Signed in as ${uiState.claudeAuth.email}`
+                            : "Claude credentials detected on this Mac";
+                        badgeText = "Found on this Mac";
+                        badgeVariant = "success";
+                    } else if (pv.kind === "local") {
+                        statusText = up
+                            ? `Running at ${hostLabel}, ${loc.models} ${loc.models === 1 ? "model" : "models"} found`
+                            : `Nothing answered at ${hostLabel}`;
+                        badgeText = up ? "Running" : "Not running";
+                        badgeVariant = up ? "success" : "neutral";
+                    }
+
+                    const rows = [
+                        parts.listRow({
+                            key: "connect-top-row",
+                            leading: parts.letterTile(pv.init, false),
+                            title: pv.name,
+                            description: statusText,
+                            right: [
+                                badgeText ? ui.badge({ text: badgeText, variant: badgeVariant }) : null,
+                                pv.site
+                                    ? ui.button({
+                                        text: pv.site,
+                                        variant: "outline",
+                                        onPress: view.Handler(() => System.OpenExternal(pv.siteUrl)),
+                                    })
+                                    : null,
+                            ],
+                        }),
+                    ];
+
+                    if (pv.kind === "browser") {
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-browser-retry",
+                                title: "Didn’t open?",
+                                description: "Open it again, or copy the link into another browser",
+                                right: [
+                                    ui.button({
+                                        text: "Copy link",
+                                        variant: "ghost",
+                                        onPress: view.Handler(() => {
+                                            const link = uiState.oauthUrl || pv.fallbackUrl || "";
+                                            if (link) {
+                                                System.CopyText(link);
+                                                Toast.Info("Link copied");
+                                            }
+                                        }),
+                                    }),
+                                    ui.button({
+                                        text: "Open again",
+                                        variant: "outline",
+                                        onPress: view.Handler(() => beginBrowserFlow(uiState.prov)),
+                                    }),
+                                ],
+                            }),
+                        );
+                    }
+
+                    if (pv.region) {
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-region-row",
+                                title: "Region",
+                                description: "Where your Model Studio account is",
+                                right: ui.select({
+                                    key: "connect-region-select",
+                                    value: uiState.region,
+                                    options: providers.REGIONS.map((r) => ({ value: r.value, label: r.label })),
+                                    onChange: view.Handler((ev) => {
+                                        if (ev && ev.value) {
+                                            uiState.region = ev.value;
+                                            bump();
+                                        }
+                                    }),
+                                }),
+                            }),
+                        );
+                    }
+
+                    if (pv.kind === "key") {
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-key-row",
+                                title: pv.keyLabel || "API key",
+                                description: "Paste it here to finish",
+                                right: ui.field({
+                                    key: "connect-key-input",
+                                    editor: connectKeyEditor,
+                                    secure: true,
+                                    placeholder: "••••••••••••",
+                                    w: 330,
+                                }),
+                            }),
+                        );
+                    }
+
+                    if (pv.free) {
+                        const free = providers.OPENROUTER_FREE_MODELS;
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-free-row",
+                                title: "Free models",
+                                description: `${free.length - 1} models and a router that picks one for you, all free to run`,
+                                right: ui.badge({ text: "Free", variant: "success" }),
+                            }),
+                            ui.col({ key: "connect-free-grid", w: "full", px: 16, pt: 10, pb: 12, gap: 8, role: "list", label: "OpenRouter’s free models" }, [
+                                ...[0, 3, 6, 9, 12].map((from) =>
+                                    ui.row(
+                                        { key: `free-row-${from}`, w: "full", cols: 3, gap: 16 },
+                                        free.slice(from, from + 3).map((m) =>
+                                            ui.col({ key: `free-${m[0]}`, gap: 0, role: "listitem" }, [
+                                                ui.text(m[1], { size: 13, weight: "medium", lineHeight: 18, color: "text-base", truncate: true }),
+                                                ui.text(m[2], { size: 12, lineHeight: 16, color: "text-weak", truncate: true }),
+                                            ]),
+                                        ),
+                                    ),
+                                ),
+                                ui.text(
+                                    "Free models allow 20 requests a minute and 50 a day, or 1,000 a day once your OpenRouter account has bought 10 credits. When a free model is busy, S’more tries another free one, never a paid one.",
+                                    { size: 12, lineHeight: 16, color: "text-weak", wrap: true },
+                                ),
+                            ]),
+                        );
+                    }
+
+                    if (pv.kind === "local" && !up) {
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-local-start",
+                                title: "Start the server",
+                                description: pv.how,
+                                right: ui.button({
+                                    text: "Check again",
+                                    variant: "outline",
+                                    onPress: view.Handler(() => probeLocal(pv.key)),
+                                }),
+                            }),
+                        );
+                    }
+
+                    if (pv.kind === "local") {
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-local-addr",
+                                title: "Address",
+                                description: `Change it if ${pv.name} runs on another machine`,
+                                right: ui.field({
+                                    key: "connect-local-addr-input",
+                                    editor: localAddrEditor,
+                                    w: 330,
+                                    onSubmit: view.Handler(() => probeLocal(pv.key)),
+                                }),
+                            }),
+                        );
+                    }
+
+                    if (pv.kind === "own") {
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-own-name",
+                                title: "Name",
+                                description: "Any name you like",
+                                right: ui.field({
+                                    key: "connect-own-name-input",
+                                    editor: ownNameEditor,
+                                    placeholder: "My provider",
+                                    w: 330,
+                                }),
+                            }),
+                            parts.listRow({
+                                key: "connect-own-url",
+                                title: "Base URL",
+                                description: "Any OpenAI-compatible address",
+                                right: ui.field({
+                                    key: "connect-own-url-input",
+                                    editor: ownUrlEditor,
+                                    placeholder: "https://api.example.com/v1",
+                                    w: 330,
+                                }),
+                            }),
+                            parts.listRow({
+                                key: "connect-own-key",
+                                title: "API key",
+                                description: "Kept on this Mac",
+                                right: ui.field({
+                                    key: "connect-own-key-input",
+                                    editor: ownKeyEditor,
+                                    secure: true,
+                                    placeholder: "••••••••••••",
+                                    w: 330,
+                                }),
+                            }),
+                        );
+                    }
+
+                    bodyNodes = [
+                        parts.listCard("connect-flow-card", rows),
+                        uiState.connectError
+                            ? ui.text(uiState.connectError, { size: 12, color: "status-danger", role: "alert" })
+                            : null,
+                    ];
+
+                    footerLeft = [
+                        ui.button({
+                            key: "connect-back",
+                            text: "Back",
+                            variant: "ghost-muted",
+                            onPress: view.Handler(() => {
+                                stopTimers();
+                                uiState.step = "models";
+                                uiState.connectError = "";
+                                bump();
+                            }),
+                        }),
+                        uiState.prov === "claude"
+                            ? ui.button({
+                                key: "connect-claude-other",
+                                text: "Use another account",
+                                variant: "ghost-muted",
+                                onPress: view.Handler(() => beginBrowserFlow("claudeweb")),
+                            })
+                            : null,
+                    ];
+
+                    if (pv.kind === "browser") {
+                        footerRight = [
+                            ui.button({
+                                text: "Waiting for sign-in",
+                                variant: "neutral",
+                                disabled: true,
+                            }),
+                        ];
+                    } else if (pv.kind === "local" && !up) {
+                        footerRight = [
+                            ui.button({
+                                text: pv.cta || `Connect ${pv.name}`,
+                                variant: "neutral",
+                                disabled: true,
+                            }),
+                        ];
+                    } else {
+                        footerRight = [
+                            ui.button({
+                                key: "connect-finish-btn",
+                                text: pv.cta || `Connect ${pv.name}`,
+                                variant: "primary",
+                                loading: uiState.connectBusy,
+                                onPress: view.Handler(async () => {
+                                    uiState.connectBusy = true;
+                                    uiState.connectError = "";
+                                    bump();
+
+                                    let ok = false;
+                                    let err = "";
+                                    if (pv.kind === "found") {
+                                        const r = await providers.connectLocalClaudeAsync({ Server });
+                                        ok = r.ok;
+                                    } else if (pv.kind === "local") {
+                                        const addr = localAddrEditor.Text().trim() || pv.defaultAddr;
+                                        const r = await providers.saveLocalProviderAsync(
+                                            { Process, Server },
+                                            pv.key,
+                                            addr,
+                                            loc ? loc.list : [],
+                                        );
+                                        ok = r.ok;
+                                    } else if (pv.kind === "key") {
+                                        const key = connectKeyEditor.Text().trim();
+                                        let extraCfg = null;
+                                        if (pv.key === "ali") {
+                                            const reg = providers.REGIONS.find((x) => x.value === uiState.region) || providers.REGIONS[0];
+                                            extraCfg = {
+                                                id: "bailian-token-plan",
+                                                name: "Alibaba Cloud Model Studio",
+                                                package: "@opencode/ai/providers/anthropic",
+                                                baseURL: reg.baseURL,
+                                                models: providers.BAILIAN_MODELS,
+                                            };
+                                        }
+                                        const r = await providers.saveProviderKeyAsync(
+                                            { Server, Process, Secrets },
+                                            pv.serverId,
+                                            key,
+                                            extraCfg,
+                                        );
+                                        ok = r.ok;
+                                        err = r.error || "";
+                                    } else if (pv.kind === "own") {
+                                        const customName = ownNameEditor.Text().trim() || "Custom provider";
+                                        const baseURL = ownUrlEditor.Text().trim();
+                                        const key = ownKeyEditor.Text().trim();
+                                        if (!baseURL || !key) {
+                                            ok = false;
+                                            err = "Enter both a Base URL and an API key";
+                                        } else {
+                                            const r = await providers.saveProviderKeyAsync(
+                                                { Server, Process, Secrets },
+                                                "custom",
+                                                key,
+                                                {
+                                                    id: "custom",
+                                                    name: customName,
+                                                    package: "@opencode/ai/providers/openai-compatible",
+                                                    baseURL,
+                                                    models: [["default", customName]],
+                                                },
+                                            );
+                                            ok = r.ok;
+                                            err = r.error || "";
+                                            if (ok) {
+                                                updateOnboarding({ customProviderName: customName });
+                                            }
+                                        }
+                                    }
+
+                                    uiState.connectBusy = false;
+                                    if (ok) {
+                                        updateOnboarding({ connected: { [pv.key]: true } });
+                                        uiState.step = "models";
+                                        bump();
+                                    } else {
+                                        uiState.connectError = err || "Could not connect provider";
+                                        bump();
+                                    }
+                                }),
+                            }),
+                        ];
+                    }
+                }
+
+                // ── STEP 3: Squad (`DesktopWork.dc.html`) ─────────────────────────────────
+                else if (step === "work") {
+                    const modelOptions = squad.buildModelOptions(st, Models, smoreAccount.models(), smoreAccount.text);
+                    const resolved = squad.resolveSquadValues(sq, st, modelOptions);
+                    bodyNodes = [
+                        squad.renderSquadSection({
+                            values: resolved,
+                            options: modelOptions,
+                            customName: st.customProviderName,
+                            showPreview: true,
+                            onSetLead: view.Handler((ev) => {
+                                if (ev && ev.value) updateSquad({ lead: ev.value, defaultModel: ev.value });
+                            }),
+                            onSetCount: view.Handler((ev) => {
+                                if (ev && ev.value) updateSquad({ count: ev.value });
+                            }),
+                            onSetCrew: view.Handler((ev) => {
+                                if (ev && ev.value) updateSquad({ crew: ev.value });
+                            }),
+                        }),
+                    ];
+                    footerLeft = [
+                        ui.button({
+                            key: "work-back",
+                            text: "Back",
+                            variant: "ghost-muted",
+                            onPress: view.Handler(() => {
+                                uiState.step = "models";
+                                bump();
+                            }),
+                        }),
+                    ];
+                    footerRight = [
+                        ui.button({
+                            key: "work-continue",
+                            text: "Continue",
+                            variant: "primary",
+                            onPress: view.Handler(() => {
+                                updateSquad(resolved);
+                                task.spawn(async () => {
+                                    await squad.syncSquadToServerAsync(Process, Composer, resolved);
+                                });
+                                uiState.step = "folder";
+                                bump();
+                            }),
+                        }),
+                    ];
+                }
+
+                // ── STEP 4: Choose where to work (`DesktopFolder.dc.html`) ────────────────
+                else if (step === "folder") {
+                    const chooseFolder = view.Handler(async () => {
+                        if (Workspace && typeof Workspace.PickDirectoryAsync === "function") {
+                            const picked = await Workspace.PickDirectoryAsync();
+                            if (picked) {
+                                uiState.pickedFolder = picked;
+                                bump();
+                            }
+                        }
+                    });
+
+                    const modeCard = parts.listCard("folder-choices-card", [
+                        parts.radioRow({
+                            key: "dir-radio-new",
+                            leading: parts.iconTile("folder-add-left", false),
+                            title: "Start with a new folder",
+                            description: "Best if you’re new. We make one for you",
+                            checked: uiState.dirMode === "new",
+                            onSelect: view.Handler(() => {
+                                uiState.dirMode = "new";
+                                bump();
+                            }),
+                        }),
+                        parts.radioRow({
+                            key: "dir-radio-folder",
+                            leading: parts.iconTile("folder", false),
+                            title: "Use a folder I already have",
+                            description: "Documents, notes, a website, anything on this Mac",
+                            checked: uiState.dirMode === "folder",
+                            onSelect: view.Handler(() => {
+                                uiState.dirMode = "folder";
+                                bump();
+                            }),
+                        }),
+                        parts.radioRow({
+                            key: "dir-radio-clone",
+                            leading: parts.iconTile("arrow-down-to-line", false),
+                            title: "Copy a project from GitHub",
+                            description: "For code someone shared with you",
+                            checked: uiState.dirMode === "clone",
+                            onSelect: view.Handler(() => {
+                                uiState.dirMode = "clone";
+                                bump();
+                            }),
+                        }),
+                    ]);
+
+                    let detailCard = null;
+                    if (uiState.dirMode === "new") {
+                        detailCard = parts.listCard("folder-new-detail", [
+                            parts.listRow({
+                                key: "folder-new-row",
+                                leading: parts.iconTile("folder", true),
+                                title: "OpenWork",
+                                description: "A new folder in Documents, made when you start",
+                                right: ui.badge({ text: "Ready", variant: "success" }),
+                            }),
+                        ]);
+                    } else if (uiState.dirMode === "folder") {
+                        detailCard = parts.listCard("folder-existing-detail", [
+                            uiState.pickedFolder
+                                ? parts.listRow({
+                                    key: "folder-picked-row",
+                                    leading: parts.iconTile("folder", true),
+                                    title: basenameOf(uiState.pickedFolder),
+                                    description: parentHintOf(uiState.pickedFolder),
+                                    right: ui.button({
+                                        text: "Choose another",
+                                        variant: "outline",
+                                        onPress: chooseFolder,
+                                    }),
+                                })
+                                : parts.listRow({
+                                    key: "folder-unpicked-row",
+                                    title: "No folder chosen yet",
+                                    description: "Pick one in the window that opens",
+                                    right: ui.button({
+                                        text: "Choose a folder",
+                                        variant: "outline",
+                                        onPress: chooseFolder,
+                                    }),
+                                }),
+                        ]);
+                    } else {
+                        detailCard = parts.listCard("folder-clone-detail", [
+                            parts.listRow({
+                                key: "folder-clone-row",
+                                title: "GitHub link",
+                                description: "Copy it from your browser’s address bar",
+                                right: ui.field({
+                                    key: "folder-clone-input",
+                                    editor: repoUrlEditor,
+                                    placeholder: "https://github.com/larkfield/booking",
+                                    w: 280,
+                                }),
+                            }),
+                        ]);
+                    }
+
+                    const canOpen = uiState.dirMode === "new"
+                        || (uiState.dirMode === "folder" && Boolean(uiState.pickedFolder))
+                        || (uiState.dirMode === "clone" && Boolean(repoUrlEditor.Text().trim()));
+
+                    bodyNodes = [
+                        modeCard,
+                        detailCard,
+                        ui.text("You can open other folders any time from Projects in the top bar", {
+                            size: 13,
+                            color: "text-weak",
+                        }),
+                        uiState.connectError
+                            ? ui.text(uiState.connectError, { size: 12, color: "status-danger", role: "alert" })
+                            : null,
+                    ];
+
+                    footerLeft = [
+                        ui.button({
+                            key: "folder-back",
+                            text: "Back",
+                            variant: "ghost-muted",
+                            onPress: view.Handler(() => {
+                                uiState.step = "work";
+                                uiState.connectError = "";
+                                bump();
+                            }),
+                        }),
+                    ];
+                    footerRight = [
+                        ui.button({
+                            key: "folder-open-app",
+                            text: "Open the app",
+                            variant: "primary",
+                            disabled: !canOpen,
+                            loading: uiState.openingApp,
+                            onPress: view.Handler(async () => {
+                                uiState.openingApp = true;
+                                uiState.connectError = "";
+                                bump();
+
+                                const prep = await migration.prepareWorkspaceFolderAsync(Process, {
+                                    mode: uiState.dirMode,
+                                    folder: uiState.pickedFolder,
+                                    repo: repoUrlEditor.Text().trim(),
+                                });
+                                uiState.openingApp = false;
+                                if (!prep.ok) {
+                                    uiState.connectError = prep.error || "Could not prepare folder";
+                                    bump();
+                                    return;
+                                }
+
+                                const targetPath = prep.path || "";
+                                updateOnboarding({ stage: "done", workspaceDir: targetPath });
+                                Dialog.Close();
+                                if (targetPath) {
+                                    Layout.NewDraft(targetPath);
+                                }
+                            }),
+                        }),
+                    ];
+                }
+
+                return ui.col({ w: "full", h: "full" }, [
+                    ui.dialogHeader({
+                        key: "setup-header",
+                        title: headerTitle,
+                        description: headerLine,
+                        badge: `${stepNum} of 4`,
+                        hideClose: false,
+                    }),
+                    ui.col(
+                        {
+                            key: `setup-body-${step}`,
+                            w: "full",
+                            grow: 1,
+                            shrink: true,
+                            minH: 0,
+                            scrollY: true,
+                            px: 16,
+                            pb: 16,
+                            gap: 16,
+                        },
+                        bodyNodes,
+                    ),
+                    parts.dialogFooter(footerLeft, footerRight, false),
+                ]);
+            });
+        },
+    });
+
+    // 6. Settings › Squad (`DesktopSettingsModels.dc.html`: `New sessions` + `Squad`).
+    ctx.AddSettingsPage({
+        id: "squad",
+        title: "Squad",
+        description: "What new sessions and squads start on",
+        icon: "models",
+        render(view) {
+            const st = readOnboarding();
+            const sq = readSquad();
+            const ver = `${onboardingStore.Version()}:${squadStore.Version()}:${changed.Version()}`;
+            return view.Memo("settings-squad-page", ver, () => {
+                const modelOptions = squad.buildModelOptions(st, Models, smoreAccount.models(), smoreAccount.text);
+                const resolved = squad.resolveSquadValues(sq, st, modelOptions);
+                const applyPatch = (patch) => {
+                    const next = Object.assign({}, resolved, updateSquad(patch));
+                    task.spawn(async () => {
+                        await squad.syncSquadToServerAsync(Process, Composer, next);
+                    });
+                };
+
+                return ui.col({ w: "full", gap: 24 }, [
+                    parts.section("New sessions", [
+                        parts.listCard("settings-new-sessions-card", [
+                            parts.listRow({
+                                key: "smore-default-model",
+                                title: "Model",
+                                description: "What a new session starts on",
+                                right: ui.select({
+                                    key: "smore-default-model-select",
+                                    value: resolved.defaultModel,
+                                    options: modelOptions,
+                                    onChange: view.Handler((ev) => {
+                                        if (ev && ev.value) applyPatch({ defaultModel: ev.value });
+                                    }),
+                                }),
+                            }),
+                            parts.listRow({
+                                key: "smore-default-effort",
+                                title: "Effort",
+                                description: "How long it thinks before it answers",
+                                right: ui.select({
+                                    key: "smore-default-effort-select",
+                                    value: resolved.effort,
+                                    options: squad.EFFORT_OPTIONS,
+                                    onChange: view.Handler((ev) => {
+                                        if (ev && ev.value) applyPatch({ effort: ev.value });
+                                    }),
+                                }),
+                            }),
+                        ]),
+                    ]),
+                    squad.renderSquadSection({
+                        sectionTitle: "Squad",
+                        values: resolved,
+                        options: modelOptions,
+                        customName: st.customProviderName,
+                        showPreview: true,
+                        onSetLead: view.Handler((ev) => {
+                            if (ev && ev.value) applyPatch({ lead: ev.value });
+                        }),
+                        onSetCount: view.Handler((ev) => {
+                            if (ev && ev.value) applyPatch({ count: ev.value });
+                        }),
+                        onSetCrew: view.Handler((ev) => {
+                            if (ev && ev.value) applyPatch({ crew: ev.value });
+                        }),
+                    }),
+                ]);
+            });
+        },
+    });
+
+    // 7. Timeline `Squad` card (`DesktopSquad.dc.html`).
+    ctx.AddCodeBlock({
+        id: "squad-card",
+        languages: ["squad"],
+        render(view, props) {
+            return squad.renderSquadCodeBlock(
+                view,
+                props.code,
+                readSquad(),
+                readOnboarding(),
+                Tabs,
+            );
+        },
+    });
+
+    // 8. Commands & slash commands (`/setup` and `/squad`).
+    ctx.AddCommand({
+        id: "run-setup",
+        title: "S’more OpenWork: Run set-up",
+        section: "general",
+        slash: { name: "setup", description: "Open S’more OpenWork set-up" },
+        run() {
+            openSetupAt("bring");
+        },
+    });
+
+    ctx.AddCommand({
+        id: "configure-squad",
+        title: "S’more OpenWork: Configure squad",
+        section: "model",
+        slash: { name: "squad", description: "Choose lead model and team member count" },
+        run() {
+            Layout.OpenSettings("squad");
+        },
+    });
+});

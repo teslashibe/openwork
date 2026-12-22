@@ -1,0 +1,36 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+
+id = "voice-dictation"
+name = "Voice dictation"
+version = "0.26.0"
+contract = "1.22"
+description = "Dictate into the prompt and read the last response aloud. Requires Desktop GUI contract 1.22"
+homepage = "https://github.com/teslashibe/opencode-voice-dictation#readme"
+license = "MIT"
+authors = ["Fran Carlos <francarlos803@gmail.com>"]
+os = ["windows", "linux", "macos"]
+capabilities = ["process", "microphone", "server-write"]
+
+[[stores]]
+name = "prefs"
+
+[[stores]]
+name = "speech"
+
+[[stores]]
+name = "recorder"
+
+[[stores]]
+name = "engine"
+
+[[stores]]
+name = "tts"
+
+[[stores]]
+name = "whisper"
+
+[[stores]]
+name = "whispercpp"
+
+[[stores]]
+name = "nemotron"

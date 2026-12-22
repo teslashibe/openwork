@@ -19,8 +19,8 @@ use crate::{Settings, list, setting, setting_with};
 /// Desktop's defaults, shown as each field's placeholder (`sansDefault`, `monoDefault`,
 /// `terminalDefault`, `packages/app/src/settings/model.tsx:41-45`, `opencode#64797`).
 const UI_DEFAULT: &str = "Inter";
-const CODE_DEFAULT: &str = "OpenMono";
-const TERMINAL_DEFAULT: &str = "OpenMono";
+const CODE_DEFAULT: &str = "IBM Plex Mono";
+const TERMINAL_DEFAULT: &str = "IBM Plex Mono";
 
 fn terminal_preview_family(st: &Settings) -> Family {
     let custom = st.terminal_font_name.trim();
@@ -253,7 +253,14 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let st = s.settings();
     let f = &s.settings_pages().fonts;
     let themes = opencode_ui::themes::all();
-    let desc = t!("settings.general.row.theme.description");
+    let (current_theme, current_theme_name) = themes
+        .get(opencode_ui::themes::index(&st.theme))
+        .map_or((opencode_ui::themes::DEFAULT_PREF, "S’more"), |t| (t.id.as_str(), t.name.as_str()));
+    let desc = if current_theme == opencode_ui::themes::DEFAULT_PREF {
+        "S’more’s colours, light and dark"
+    } else {
+        t!("settings.general.row.theme.description")
+    };
     let more = t!("common.learnMore");
     let theme_text = format!("{desc} {more}");
     let more_start = desc.len() + 1;
@@ -275,9 +282,6 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         levels.push((zoom_pct.clone(), opencode_i18n::percent(f64::from(current_zoom))));
         levels.sort_by_key(|(id, _)| id.parse::<i32>().unwrap_or(0));
     }
-    let (current_theme, current_theme_name) = themes
-        .get(opencode_ui::themes::index(&st.theme))
-        .map_or((opencode_ui::themes::DEFAULT, "OpenCode"), |t| (t.id.as_str(), t.name.as_str()));
     let face = |family: Family| {
         let mut t = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
         t.family = family;

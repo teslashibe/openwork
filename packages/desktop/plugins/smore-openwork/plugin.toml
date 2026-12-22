@@ -1,0 +1,72 @@
+#:schema ../plugin.schema.json
+id = "smore-openwork"
+name = "S’more OpenWork"
+version = "0.0.3"
+contract = "1.22"
+description = "The theme, the welcome screen, set-up, the S’more account and the S’more cloud link"
+capabilities = [
+  "network",
+  "process",
+  "embeds",
+  "server-write",
+  "server-rpc",
+  "workspace-write",
+  "clipboard-read",
+  "secrets",
+  "shaders",
+]
+
+[[stores]]
+name = "onboarding"
+scope = "global"
+
+[[stores]]
+name = "squad"
+scope = "global"
+
+# The chosen workspace's id and the name of the keychain item the model runtime reads. No secret.
+[[stores]]
+name = "account"
+scope = "global"
+
+[[settings_search]]
+id = "smore-account-workspace"
+page = "account"
+title = "Workspace"
+description = "Credits and S’more cloud follow the workspace"
+keywords = "smore account workspace switch team personal"
+
+[[settings_search]]
+id = "smore-account-credits"
+page = "account"
+title = "Credits"
+description = "Buy credits or change plan"
+keywords = "smore credits plan billing buy models pay"
+
+[[settings_search]]
+id = "smore-account-sign-out"
+page = "account"
+title = "Signed in"
+description = "Your sign-in on this Mac"
+keywords = "smore account sign in sign out email"
+
+[[settings_search]]
+id = "smore-squad-lead"
+page = "squad"
+title = "Lead model"
+description = "Plans the work and checks what comes back"
+keywords = "squad lead coordinator ultracode team"
+
+[[settings_search]]
+id = "smore-squad-count"
+page = "squad"
+title = "Team members (agents)"
+description = "How many work at once"
+keywords = "squad team members count parallel subagents"
+
+[[settings_search]]
+id = "smore-squad-crew"
+page = "squad"
+title = "Team member model"
+description = "The model every team member runs on"
+keywords = "squad team member worker model"

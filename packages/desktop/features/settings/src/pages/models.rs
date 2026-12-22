@@ -245,7 +245,7 @@ fn server(s: &dyn SettingsHost) -> Option<String> {
 }
 
 // `packages/app/src/providers/catalog/order.ts` (`opencode#66736`).
-pub(super) const POPULAR: [&str; 10] = ["opencode-go", "opencode", "google-ai-plan", "openai", "anthropic", "claude-agent", "github-copilot", "google", "openrouter", "vercel"];
+pub(super) const POPULAR: [&str; 12] = ["smore", "venice", "google-agy", "openai", "claude-agent", "bailian-token-plan", "openrouter", "anthropic", "google-ai-plan", "google", "github-copilot", "opencode"];
 
 /// Groups non-speed models by provider in Desktop's order (popular providers first, then by
 /// provider display name, then by model name), optionally filtered by `query`.

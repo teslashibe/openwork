@@ -165,9 +165,14 @@ pub fn sync(app: &App) {
         let mut plugin_themes = Vec::with_capacity(theme_n);
         for (_, p) in plugins.listed() {
             for c in &p.half.contribs.borrow().themes {
-                let id = format!("{}:{}", p.manifest.id, c.spec.id);
                 let light = opencode_plugin_runtime::theme::resolve_theme_variant(&c.spec.light, false);
                 let dark = opencode_plugin_runtime::theme::resolve_theme_variant(&c.spec.dark, true);
+                if p.manifest.id == "smore-openwork" && c.spec.id == opencode_ui::themes::DEFAULT_PREF {
+                    // Pre-resolved from `packages/ui/src/theme/themes/smore.json` (including v2Overrides)
+                    // in `assets/themes.json`; skip overwriting it or adding a duplicate `smore-openwork:smore` entry.
+                    continue;
+                }
+                let id = format!("{}:{}", p.manifest.id, c.spec.id);
                 plugin_themes.push((id, c.spec.name.clone(), [light, dark]));
             }
         }

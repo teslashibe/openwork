@@ -225,7 +225,7 @@ pub(crate) fn warm_launch_theme() {
     let saved = use_saved.then(load_cached_settings);
     let theme_id = cli_arg("--color-theme")
         .or_else(|| saved.as_ref().map(|s| s.theme.clone()))
-        .unwrap_or_else(|| themes::DEFAULT.to_owned());
+        .unwrap_or_else(|| themes::DEFAULT_PREF.to_owned());
     if may_need_custom_themes(&theme_id) {
         custom_themes::warm_initial();
     }

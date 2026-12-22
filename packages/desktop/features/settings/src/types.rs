@@ -289,8 +289,9 @@ pub const UI_FONTS: [Font; 4] = [
     font("Commit Mono", "CommitMono, Inter"),
 ];
 
-/// The code font row's choices, Desktop's default (OpenMono, `opencode#64797`) first.
-pub const CODE_FONTS: [Font; 3] = [
+/// The code font row's choices, S’more OpenWork's default (IBM Plex Mono) first.
+pub const CODE_FONTS: [Font; 4] = [
+    font("IBM Plex Mono", "IBM Plex Mono, OpenMono, OpenMono Icons"),
     font("OpenMono", "OpenMono, OpenMono Icons"),
     font("Commit Mono", "CommitMono, OpenMono, OpenMono Icons"),
     font("SF Mono", "ui-monospace, OpenMono, OpenMono Icons"),

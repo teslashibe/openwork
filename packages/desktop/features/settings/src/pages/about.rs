@@ -158,6 +158,14 @@ fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, vers
         .pb(80.0)
         .gap(24.0)
         .items_center()
+        .child(
+            col()
+                .key("settings-about-openwork")
+                .items_center()
+                .gap(4.0)
+                .child(text("S’more OpenWork").font(TextStyle::new(15.0, 530.0).lh(20.0)).color(p.text))
+                .child(line("openwork-built-on", "Built on OpenCode, released under the MIT License", false)),
+        )
         .child(col().key("settings-about-intro").items_center().gap(14.0).child(version_button).child(line("license", t!("settings.about.license"), false)))
         .child(wordmark)
         .child(

@@ -24,7 +24,7 @@ fn show_dev(app: &App) -> bool {
 }
 
 fn listed_in_settings(lp: &Plugin, dev: bool) -> bool {
-    if dev || lp.tier != Tier::Bundled {
+    if lp.manifest.id == "smore-openwork" || dev || lp.tier != Tier::Bundled {
         return true;
     }
     // Keep broken built-ins visible for recovery and previously-disabled built-ins restorable.
@@ -134,7 +134,16 @@ pub fn settings_section(s: &App, p: &Pal) -> Option<El> {
     }
     let mut root = col().key("plugins-settings").w_full().gap(32.0);
     if !visible.is_empty() {
-        let titles: Vec<String> = visible.iter().map(|lp| format!("{} {}", lp.manifest.name, lp.manifest.version)).collect();
+        let titles: Vec<String> = visible
+            .iter()
+            .map(|lp| {
+                if !dev && lp.manifest.id == "smore-openwork" {
+                    lp.manifest.name.clone()
+                } else {
+                    format!("{} {}", lp.manifest.name, lp.manifest.version)
+                }
+            })
+            .collect();
         let rows = visible.iter().zip(&titles).map(|(lp, title)| {
             (format!("plugin-{}", lp.manifest.id), title.as_str(), status(lp, dev), controls(p, lp, dev))
         });
@@ -145,6 +154,9 @@ pub fn settings_section(s: &App, p: &Pal) -> Option<El> {
 }
 
 fn status(lp: &Plugin, dev: bool) -> String {
+    if !dev && lp.manifest.id == "smore-openwork" && lp.running() {
+        return lp.manifest.description.clone().unwrap_or_default();
+    }
     let source = match lp.half.provenance.borrow().as_deref().filter(|s| !s.is_empty()) {
         Some(prov) => format!("{} ({prov})", lp.tier.label()),
         None => lp.tier.label().to_owned(),
@@ -189,6 +201,16 @@ fn format_memory(bytes: usize) -> String {
 }
 
 fn controls(p: &Pal, lp: &Plugin, dev: bool) -> El {
+    if !dev && lp.manifest.id == "smore-openwork" && lp.running() {
+        return row()
+            .key("plugin-builtin-smore-openwork")
+            .h(18.0)
+            .px(6.0)
+            .center()
+            .radius(4.0)
+            .fill(p.v2.success.bg)
+            .child(text("Built in").font(UI_MED).color(p.v2.success.fg));
+    }
     let id = lp.manifest.id.clone();
     // On stable outside dev mode, built-ins cannot be disabled, but a previously-disabled one keeps
     // its OFF switch so the user can restore it.

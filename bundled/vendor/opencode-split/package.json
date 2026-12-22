@@ -1,0 +1,35 @@
+{
+  "name": "opencode-split",
+  "version": "0.3.0",
+  "description": "Split-screen sessions for OpenCode Desktop and the terminal, with a sidebar in every pane",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "exports": {
+    "./tui": "./src/tui.tsx",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "src",
+    "gui"
+  ],
+  "dependencies": {
+    "@opencode/client": "^2.6.6",
+    "@opencode/plugin": "^2.6.6"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "@opencode/theme": "^2.6.6",
+    "@opencode/ui": "^2.6.6",
+    "@opentui/core": "^0.9.18",
+    "@opentui/solid": "^0.9.18",
+    "solid-js": "^1.9.21",
+    "typescript": "^7.1.2"
+  }
+}

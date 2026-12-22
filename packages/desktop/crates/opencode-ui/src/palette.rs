@@ -494,7 +494,7 @@ fn build(theme: usize, generation: u64, dark: bool, raised: bool, readable: bool
         regexp: t.try_color("syntax-regexp").unwrap_or(code_text_base),
     };
     Pal {
-        dark, theme, readable, generation, on_fill: Color::WHITE,
+        dark, theme, readable, generation, on_fill: if 0.2126 * bg_accent.r + 0.7152 * bg_accent.g + 0.0722 * bg_accent.b > 0.22 { hex("#1e2a22") } else { Color::WHITE },
         // The contrast theme's highlights (edges where official has only a wash), also over any
         // theme when the system asks for more contrast.
         forced: raised || is_contrast(theme),
@@ -782,10 +782,10 @@ fn kit_from(p: &Pal) -> Kit {
     let c = &mut k.c;
     (c.page, c.bg_base, c.bg_deep, c.layer_01, c.layer_02, c.layer_03, c.layer_04) = (p.bg_deep, p.bg_base, p.bg_deep, p.layer1, p.layer2, p.layer3, p.q.layer4);
     (c.bg_contrast, c.bg_accent, c.bg_button_neutral, c.bg_icon_button_contrast) = (p.contrast, p.bg_accent, p.q.neutral, p.q.submit);
-    (c.text_base, c.text_muted, c.text_faint, c.text_accent, c.text_contrast) = (p.text, p.muted, p.faint, p.accent, p.q.contrast_text);
-    (c.icon_base, c.icon_muted, c.icon_faint, c.icon_contrast) = (p.icon, p.icon_muted, p.icon_faint, p.icon_contrast);
+    (c.text_base, c.text_muted, c.text_faint, c.text_accent, c.text_contrast, c.submit_fg) = (p.text, p.muted, p.faint, p.accent, p.q.contrast_text, p.q.submit_text);
+    (c.icon_base, c.icon_muted, c.icon_faint, c.icon_contrast, c.submit_icon) = (p.icon, p.icon_muted, p.icon_faint, p.icon_contrast, p.q.submit_text);
     (c.border_base, c.border_muted, c.border_strong) = (p.border, p.border_muted, p.q.border_strong);
-    (c.hover, c.pressed, c.scrim) = (p.hover, p.pressed, p.scrim);
+    (c.hover, c.pressed, c.scrim, c.submit_highlight) = (p.hover, p.pressed, p.scrim, Color::TRANSPARENT);
     let v = &p.v2;
     (c.bg_inverse, c.text_inverse, c.icon_inverse, c.icon_accent) = (v.bg_inverse, v.text_inverse, v.icon_inverse, v.icon_accent);
     for (state, theirs, fg) in [(&mut c.success, v.success, p.diff_add), (&mut c.danger, v.danger, p.diff_del), (&mut c.warning, v.warning, p.warning), (&mut c.info, v.info, p.info)] {
