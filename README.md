@@ -4,7 +4,7 @@ Run AI coding sessions on your Mac and pick them up on your phone
 
 **[Download for Mac](https://makesmores.com/openwork/)** · [Release notes and checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) · [Android preview and iOS project](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
-OpenWork is a free, open source Mac app built on [OpenCode](https://github.com/anomalyco/opencode). Bring the model provider you already use and skip sign-in. If you want to pay for models through S’more, you can sign in and use cloud credits.
+OpenWork is a free, open source Mac app built on [OpenCode](https://github.com/anomalyco/opencode). In the preview, choose **No sign in** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
 
 ![OpenWork showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
 
@@ -17,7 +17,7 @@ Open a project and ask an assistant to reproduce a bug. While it works, start an
 In the 0.0.4 preview, drag related sessions into a folder, or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>B</kbd> to switch between the sidebar and tabs.
 
 <p align="center">
-  <img src="docs/openwork/welcome.webp" width="49%" alt="OpenWork’s winter campsite in dark mode with the option to skip sign-in">
+  <img src="docs/openwork/welcome.webp" width="49%" alt="OpenWork’s winter campsite in dark mode with the No sign in button">
   <img src="docs/openwork/providers.webp" width="49%" alt="Choosing a model provider during setup in light mode">
 </p>
 

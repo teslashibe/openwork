@@ -9,7 +9,7 @@ OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`
 ### Built-in plugin contributions
 
 - `ctx.AddTheme` (`smore`, `S’more`): Ten light tokens (`#FBFAF6` Paper, `#2F382E` Ink, `#FF6A2B` Flame, `#4B6753` Moss, `#D29A62` Graham, `#9B2C1D` Bad ink, `#2C3C31` Pine) and ten dark tokens (`#1E2A22` Flame ink, `#F5F4EE` Cream, `#FF6A2B` Flame, `#A6DDB0` Mint, `#F2CB5E` Gold, `#F7DDD6` Bad tint, `#DCE4DA` Mist), active from frame 0 alongside stock `OpenCode` (`oc-2`).
-- `ctx.AddSlot` (`window.overlay`): Full-window welcome screen with the S’more flame wordmark, winter camp scene in light and dark mode (one `ui.shader` node in `camp_scene.js` moves the fire, smoke, embers, snow, deer, rabbit and bird on the timings of the web sign-in page, and holds a still when the system asks for reduced motion), email sign-up and sign-in on S’more’s own sign-in pages (email code, then an authenticator or backup code when the account has two-step sign-in), and `Skip for now`.
+- `ctx.AddSlot` (`window.overlay`): Full-window welcome screen with the S’more flame wordmark, winter camp scene in light and dark mode (one `ui.shader` node in `camp_scene.js` moves the fire, smoke, embers, snow, deer, rabbit and bird on the timings of the web sign-in page, and holds a still when the system asks for reduced motion), email sign-up and sign-in on S’more’s own sign-in pages (email code, then an authenticator or backup code when the account has two-step sign-in), and `No sign in`.
 - `ctx.AddDialog` (`setup`, `signin`): Four-step setup wizard:
   1. `Bring your set-up over`: Scans `~/.claude`, `~/.codex`, and `~/.config/opencode` and copies selected instructions, skills, connected MCP tool manifests, and session transcripts without modifying or deleting source files.
   2. `Connect your models`: Connects S’more, Venice (side-by-side browser pane and API key), Antigravity, ChatGPT, Claude (local Mac sign-in detection or browser OAuth), Alibaba Model Studio (with Singapore, Virginia, and Beijing region selection), OpenRouter (a pasted key, with its free models listed), local Ollama (`localhost:11434`), local LM Studio (`localhost:1234`), or any custom OpenAI-compatible endpoint.
@@ -29,14 +29,15 @@ OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`
 
 ## Building the macOS app
 
-Run the desktop guardrails and build `S'more OpenWork.app` (`v0.0.2`):
+Run the desktop guardrails and build `S'more OpenWork.app` (`v0.0.3`):
 
 ```bash
 cd packages/desktop
 bash scripts/guardrails.sh
 bun x tsc --noEmit -p plugins/tsconfig.json
 
-OPENCODE_RUNE_VERSION=0.0.2 \
+OPENCODE_CLI_VERSION=2.6.6 \
+OPENCODE_RUNE_VERSION=0.0.3 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
@@ -51,7 +52,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist
 cd packages/desktop
 OPENWORK_CODESIGN_IDENTITY="<name or SHA-1 from: security find-identity -v -p codesigning>" \
 OPENWORK_CODESIGN_TEAM_ID="<team id>" \
-bash apps/desktop/scripts/openwork-package.sh ../../dist 0.0.2
+bash apps/desktop/scripts/openwork-package.sh ../../dist 0.0.3
 ```
 
 The script refuses an ad-hoc identity and stops if the signed app reports a team other than `OPENWORK_CODESIGN_TEAM_ID`. With a `Developer ID Application` identity it signs with the hardened runtime and the entitlements in `.github/release/entitlements`, which is what Apple notarization needs. With any other identity, such as an Apple Development certificate, the signature is stable across releases but Gatekeeper on other Macs still asks the person to allow the app by hand. Keep the identity in the Keychain or in CI secrets, never in the repository.
@@ -116,7 +117,7 @@ Supported `--openwork-screen` values include `welcome`, `signup`, `signup-code`,
 
 ```bash
 git fetch upstream --tags
-git merge upstream/main
+git merge upstream/dev
 cd packages/desktop/apps/desktop && bun tools/themes.ts "$(cd ../../../ui/src/theme && pwd)"
 cd ../.. && bash scripts/guardrails.sh
 ```
