@@ -2,30 +2,59 @@
 // (`DesktopBring.dc.html`, `DesktopBringing.dc.html`, `DesktopBrought.dc.html`), plus Step 4
 // workspace folder preparation (`DesktopFolder.dc.html`).
 
-const PY_SCAN = `
-import glob, json, os, sqlite3, subprocess
+const SOURCES = require("./config").PARSER + `
+import glob, json, os, re, sqlite3, subprocess, sys
+from pathlib import Path
 
-home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.path.expanduser("~")
+scratch = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_DIRS_ROOT")
+home = os.path.realpath(scratch or os.path.expanduser("~"))
+oc_cfg_dir = os.path.join(home, ".config", "opencode") if scratch else os.environ.get("OPENCODE_CONFIG_DIR") or os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home,".config"), "opencode")
+
+def names_only():
+    result = {}
+    for label, p in (("claude", Path(home)/".claude.json"), ("claude-settings", Path(home)/".claude"/"settings.json"), ("opencode", Path(oc_cfg_dir)/"opencode.json"), ("opencode-jsonc", Path(oc_cfg_dir)/"opencode.jsonc")):
+        if p.resolve() != p.absolute() or not p.is_file(): continue
+        try:
+            d, _ = parse(p.read_text(encoding="utf8"))
+            servers = d.get("mcpServers") or d.get("mcp",{}).get("servers",{})
+            if isinstance(servers,dict):
+                result[label] = sorted(k for k in servers if re.fullmatch("[a-zA-Z0-9_.-]{1,64}", k))
+        except (ValueError, OSError, AttributeError):
+            continue
+    codex = Path(home)/".codex"/"config.toml"
+    if codex.is_file() and codex.resolve()==codex.absolute():
+        result["codex"] = sorted(set(re.findall(r"(?m)^\\s*\\[mcp_servers\\.([A-Za-z0-9_-]{1,64})\\]", codex.read_text(encoding="utf8"))))
+    return result
+
+def skill_files(folder):
+    if os.path.realpath(folder) != os.path.abspath(folder): return []
+    return [p for p in Path(folder).glob("*/SKILL.md") if not p.parent.name.startswith(".") and p.is_file() and not p.parent.is_symlink() and not p.is_symlink()]
+
+def transcripts(folder):
+    if os.path.realpath(folder) != os.path.abspath(folder): return []
+    return sorted(os.path.join(root, name) for root, dirs, files in os.walk(folder, followlinks=False)
+                  for name in files if name.endswith(".jsonl"))
+`;
+
+const PY_SCAN = SOURCES + `
+names = names_only()
 
 def count_dirs(base):
     if not os.path.isdir(base):
         return 0
-    return sum(1 for e in os.listdir(base) if not e.startswith(".") and os.path.isdir(os.path.join(base, e)))
+    return len(skill_files(base))
 
 # 1. Claude Code (~/.claude)
 cc_dir = os.path.join(home, ".claude")
 cc_json = os.path.join(home, ".claude.json")
 cc_ins = 1 if os.path.isfile(os.path.join(cc_dir, "CLAUDE.md")) else 0
 cc_skills = count_dirs(os.path.join(cc_dir, "skills"))
-cc_tools = 0
+cc_tools = len(names.get("claude",[])) + len(names.get("claude-settings",[]))
 claude_email = ""
 for p in (cc_json, os.path.join(cc_dir, "settings.json")):
-    if os.path.isfile(p):
+    if os.path.isfile(p) and os.path.realpath(p)==os.path.abspath(p):
         try:
             d = json.load(open(p, "r", encoding="utf-8"))
-            mcps = d.get("mcpServers") or {}
-            if isinstance(mcps, dict):
-                cc_tools += len(mcps)
             acct = d.get("oauthAccount") or {}
             if isinstance(acct, dict) and acct.get("emailAddress") and not claude_email:
                 claude_email = str(acct["emailAddress"])
@@ -33,7 +62,7 @@ for p in (cc_json, os.path.join(cc_dir, "settings.json")):
             pass
 cc_sess = len(glob.glob(os.path.join(cc_dir, "projects", "*", "*.jsonl")))
 has_claude_creds = bool(claude_email) or os.path.isfile(os.path.join(cc_dir, ".credentials.json"))
-if not has_claude_creds and not os.environ.get("SMORE_OPENWORK_MIGRATION_HOME"):
+if not has_claude_creds and not scratch:
     try:
         r = subprocess.run(
             ["/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials"],
@@ -46,36 +75,18 @@ if not has_claude_creds and not os.environ.get("SMORE_OPENWORK_MIGRATION_HOME"):
 
 # 2. Codex (~/.codex)
 cx_dir = os.path.join(home, ".codex")
-cx_ins = 1 if (os.path.isfile(os.path.join(cx_dir, "AGENTS.md")) or os.path.isfile(os.path.join(cx_dir, "instructions.md"))) else 0
+cx_ins = sum(os.path.isfile(os.path.join(cx_dir,n)) for n in ("AGENTS.md","instructions.md"))
 cx_skills = count_dirs(os.path.join(cx_dir, "skills"))
-cx_tools = 0
-cx_cfg = os.path.join(cx_dir, "config.toml")
-if os.path.isfile(cx_cfg):
-    try:
-        for line in open(cx_cfg, "r", encoding="utf-8", errors="ignore"):
-            if line.strip().startswith("[mcp_servers."):
-                cx_tools += 1
-    except Exception:
-        pass
-cx_sess = len(glob.glob(os.path.join(cx_dir, "sessions", "**", "*.jsonl"), recursive=True))
+cx_tools = len(names.get("codex",[]))
+cx_sess = len(transcripts(os.path.join(cx_dir, "sessions")))
 
 # 3. OpenCode (~/.config/opencode & ~/.local/share/opencode)
-oc_cfg_dir = os.path.join(home, ".config", "opencode")
-oc_cfg_file = os.path.join(oc_cfg_dir, "opencode.json")
-oc_ins = 1 if os.path.isfile(oc_cfg_file) else 0
+oc_ins = int(os.path.isfile(os.path.join(oc_cfg_dir, "AGENTS.md")))
 oc_skills = count_dirs(os.path.join(oc_cfg_dir, "skills"))
-oc_tools = 0
-if os.path.isfile(oc_cfg_file):
-    try:
-        d = json.load(open(oc_cfg_file, "r", encoding="utf-8"))
-        mcps = d.get("mcp") or d.get("mcpServers") or {}
-        if isinstance(mcps, dict):
-            oc_tools = len(mcps)
-    except Exception:
-        pass
+oc_tools = len(names.get("opencode",[])) + len(names.get("opencode-jsonc",[]))
 oc_sess = 0
 oc_db = os.path.join(home, ".local", "share", "opencode", "opencode.db")
-if os.path.isfile(oc_db):
+if os.path.isfile(oc_db) and os.path.realpath(oc_db)==os.path.abspath(oc_db):
     try:
         con = sqlite3.connect("file:" + oc_db + "?mode=ro", uri=True)
         cur = con.cursor()
@@ -93,7 +104,7 @@ if cc_ins or cc_skills or cc_tools or cc_sess:
 if cx_ins or cx_skills or cx_tools or cx_sess:
     tools.append({"id": "cx", "init": "CX", "name": "Codex", "counts": {"ins": cx_ins, "skills": cx_skills, "tools": cx_tools, "sess": cx_sess}, "insWord": "Instructions"})
 if oc_ins or oc_skills or oc_tools or oc_sess:
-    tools.append({"id": "oc", "init": "OC", "name": "OpenCode", "counts": {"ins": oc_ins, "skills": oc_skills, "tools": oc_tools, "sess": oc_sess}, "insWord": "Settings"})
+    tools.append({"id": "oc", "init": "OC", "name": "OpenCode", "counts": {"ins": oc_ins, "skills": oc_skills, "tools": oc_tools, "sess": oc_sess}, "insWord": "Instructions"})
 
 print(json.dumps({
     "home": home,
@@ -102,72 +113,59 @@ print(json.dumps({
 }))
 `;
 
-const PY_IMPORT = `
-import glob, json, os, shutil, sqlite3, sys
+const PY_IMPORT = SOURCES + `
+import shutil, tempfile
 
+os.umask(0o077)
 kinds = json.loads(sys.argv[1])
-home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.path.expanduser("~")
-dest_root = os.environ.get("SMORE_OPENWORK_IMPORT_DEST") or os.path.join(home, ".config", "smore-openwork", "imported")
-os.makedirs(dest_root, exist_ok=True)
+base = os.environ.get("SMORE_OPENWORK_IMPORT_DEST") or os.path.join(home, ".config", "smore-openwork", "imported")
+if os.path.realpath(base) != os.path.abspath(base): raise ValueError("Unexpected archive path")
+os.makedirs(base, exist_ok=True)
+dest_root = tempfile.mkdtemp(prefix="archive-", dir=base)
 
 copied = 0
+skipped = 0
+failed = 0
 
 def copy_file_ro(src, dst):
-    global copied
+    global copied, skipped, failed
     if not os.path.isfile(src):
         return
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    with open(src, "rb") as fsrc:
-        data = fsrc.read()
-    with open(dst, "wb") as fdst:
-        fdst.write(data)
-    copied += 1
+    if os.path.realpath(src) != os.path.abspath(src):
+        skipped += 1
+        return
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(src, "rb") as fsrc, open(dst, "xb") as fdst:
+            shutil.copyfileobj(fsrc, fdst)
+        copied += 1
+    except OSError:
+        failed += 1
 
 def copy_skill_dirs(src_skills, namespace):
-    global copied
-    if not os.path.isdir(src_skills):
-        return
-    for entry in sorted(os.listdir(src_skills)):
-        if entry.startswith("."):
-            continue
-        sp = os.path.join(src_skills, entry)
-        if not os.path.isdir(sp):
-            continue
-        dp = os.path.join(dest_root, "skills", namespace, entry)
-        if os.path.exists(dp):
-            shutil.rmtree(dp)
-        shutil.copytree(sp, dp, symlinks=False)
-        copied += 1
+    for source in skill_files(src_skills):
+        copy_file_ro(source, Path(dest_root)/"skills"/namespace/source.parent.name/"SKILL.md")
 
 # 1. Instructions / Settings
 if kinds.get("ins"):
     copy_file_ro(os.path.join(home, ".claude", "CLAUDE.md"), os.path.join(dest_root, "instructions", "claude-CLAUDE.md"))
     copy_file_ro(os.path.join(home, ".codex", "AGENTS.md"), os.path.join(dest_root, "instructions", "codex-AGENTS.md"))
     copy_file_ro(os.path.join(home, ".codex", "instructions.md"), os.path.join(dest_root, "instructions", "codex-instructions.md"))
-    copy_file_ro(os.path.join(home, ".config", "opencode", "opencode.json"), os.path.join(dest_root, "instructions", "opencode.json"))
+    copy_file_ro(os.path.join(oc_cfg_dir, "AGENTS.md"), os.path.join(dest_root, "instructions", "opencode-AGENTS.md"))
 
 # 2. Skills
 if kinds.get("skills"):
     copy_skill_dirs(os.path.join(home, ".claude", "skills"), "claude")
     copy_skill_dirs(os.path.join(home, ".codex", "skills"), "codex")
-    copy_skill_dirs(os.path.join(home, ".config", "opencode", "skills"), "opencode")
+    copy_skill_dirs(os.path.join(oc_cfg_dir, "skills"), "opencode")
 
 # 3. Connected MCP tools (sanitized manifest copy, never mutating originals)
 if kinds.get("tools"):
-    mcp_summary = {}
-    for label, p in (("claude", os.path.join(home, ".claude.json")), ("claude-settings", os.path.join(home, ".claude", "settings.json")), ("opencode", os.path.join(home, ".config", "opencode", "opencode.json"))):
-        if os.path.isfile(p):
-            try:
-                d = json.load(open(p, "r", encoding="utf-8"))
-                mcps = d.get("mcpServers") or d.get("mcp") or {}
-                if isinstance(mcps, dict) and mcps:
-                    mcp_summary[label] = mcps
-                    copied += len(mcps)
-            except Exception:
-                pass
+    mcp_summary = names_only()
     os.makedirs(os.path.join(dest_root, "tools"), exist_ok=True)
     with open(os.path.join(dest_root, "tools", "connected-mcps.json"), "w", encoding="utf-8") as f:
         json.dump(mcp_summary, f, indent=2)
+    copied += sum(map(len, mcp_summary.values()))
 
 # 4. Past sessions index + transcripts (bounded read-only snapshot)
 if kinds.get("sess"):
@@ -178,17 +176,18 @@ if kinds.get("sess"):
         proj = os.path.basename(os.path.dirname(fp))
         copy_file_ro(fp, os.path.join(sess_dir, "claude", proj, os.path.basename(fp)))
     if len(cc_files) > 200:
-        copied += (len(cc_files) - 200)
-    cx_files = sorted(glob.glob(os.path.join(home, ".codex", "sessions", "**", "*.jsonl"), recursive=True))
+        skipped += (len(cc_files) - 200)
+    cx_files = transcripts(os.path.join(home, ".codex", "sessions"))
     for fp in cx_files[:200]:
-        copy_file_ro(fp, os.path.join(sess_dir, "codex", os.path.basename(fp)))
+        copy_file_ro(fp, os.path.join(sess_dir, "codex", os.path.relpath(fp, os.path.join(home,".codex","sessions"))))
     if len(cx_files) > 200:
-        copied += (len(cx_files) - 200)
+        skipped += (len(cx_files) - 200)
     oc_db = os.path.join(home, ".local", "share", "opencode", "opencode.db")
-    if os.path.isfile(oc_db):
+    if os.path.isfile(oc_db) and os.path.realpath(oc_db)==os.path.abspath(oc_db):
         try:
             con = sqlite3.connect("file:" + oc_db + "?mode=ro", uri=True)
             cur = con.cursor()
+            skipped += max(0,cur.execute("SELECT COUNT(*) FROM session").fetchone()[0] - 500)
             cur.execute("SELECT id, title, directory, time_created, time_updated FROM session ORDER BY time_updated DESC LIMIT 500")
             rows = [{"id": r[0], "title": r[1], "directory": r[2], "created": r[3], "updated": r[4]} for r in cur.fetchall()]
             con.close()
@@ -196,9 +195,9 @@ if kinds.get("sess"):
                 json.dump(rows, f, indent=2)
             copied += len(rows)
         except Exception:
-            pass
+            failed += 1
 
-print(json.dumps({"ok": True, "copied": copied, "dest": dest_root}))
+print(json.dumps({"ok": failed==0, "copied": copied, "skipped": skipped, "failed": failed, "dest": dest_root}))
 `;
 
 const PY_PREP_DIR = `
@@ -210,20 +209,28 @@ home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_D
 docs = os.path.join(home, "Documents")
 os.makedirs(docs, exist_ok=True)
 
-if mode == "folder" and req.get("folder"):
+if mode == "folder":
+    if not req.get("folder") or not os.path.isdir(req["folder"]):
+        print(json.dumps({"ok":False, "error":"Choose an existing folder"}))
+        sys.exit(0)
     target = os.path.expanduser(str(req["folder"]))
-    os.makedirs(target, exist_ok=True)
     print(json.dumps({"ok": True, "path": target}))
-elif mode == "clone" and req.get("repo"):
-    repo = str(req["repo"]).strip()
-    m = re.search(r"([A-Za-z0-9._-]+?)(?:\\.git)?/?$", repo)
-    name = m.group(1) if m else "OpenWork-Repo"
+elif mode == "clone":
+    repo = str(req.get("repo") or "").strip()
+    m = re.fullmatch(r"(?:(?:https://github\\.com/|git@github\\.com:))?([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\\.git)?/?", repo)
+    if not m or m[2] in (".",".."):
+        print(json.dumps({"ok":False, "error":"Enter a GitHub URL or owner/repository"}))
+        sys.exit(0)
+    name = m[2]
+    if not repo.startswith(("https://","git@")): repo = "https://github.com/"+repo
     target = os.path.join(docs, name)
-    if not os.path.exists(target):
-        r = subprocess.run(["git", "clone", "--depth", "1", repo, target], capture_output=True, text=True)
-        if r.returncode != 0:
-            print(json.dumps({"ok": False, "error": (r.stderr or r.stdout or "git clone failed").strip()}))
-            sys.exit(0)
+    if os.path.lexists(target):
+        print(json.dumps({"ok": False, "error":"That name already exists in Documents. Choose the existing folder or rename it first."}))
+        sys.exit(0)
+    r = subprocess.run(["git", "clone", "--depth", "1", "--", repo, target], capture_output=True, text=True,env=dict(os.environ,GIT_TERMINAL_PROMPT="0"))
+    if r.returncode != 0:
+        print(json.dumps({"ok": False, "error": "Couldn’t clone the repository. Check the address and GitHub access."}))
+        sys.exit(0)
     print(json.dumps({"ok": True, "path": target}))
 else:
     target = os.path.join(docs, "OpenWork")
@@ -270,16 +277,16 @@ function countSelectedItems(tools, kinds) {
 
 async function scanMacToolsAsync(Process) {
     if (!Process || typeof Process.RunAsync !== "function") {
-        return { tools: FALLBACK_TOOLS, claudeAuth: { found: true, email: "" } };
+        return { tools: [], error: true, claudeAuth: { found: false, email: "" } };
     }
     try {
         const out = await Process.RunAsync({
             program: "python3",
-            args: ["-c", PY_SCAN],
+            args: ["-I", "-c", PY_SCAN],
         });
         if (out && (out.ok || out.code === 0 || out.exitCode === 0) && out.stdout) {
             const parsed = JSON.parse(out.stdout.trim());
-            const tools = Array.isArray(parsed.tools) && parsed.tools.length > 0 ? parsed.tools : FALLBACK_TOOLS;
+            const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
             return {
                 home: parsed.home || "",
                 tools,
@@ -289,17 +296,18 @@ async function scanMacToolsAsync(Process) {
     } catch (_err) {
         // Fall back cleanly if python3 is unavailable
     }
-    return { tools: FALLBACK_TOOLS, claudeAuth: { found: false, email: "" } };
+    return { tools: [], error: true, claudeAuth: { found: false, email: "" } };
 }
 
 async function importMacToolsAsync(Process, kinds) {
     if (!Process || typeof Process.RunAsync !== "function") {
-        return { ok: true, copied: 0 };
+        return { ok: false, copied: 0, failed: 1 };
     }
     try {
         const out = await Process.RunAsync({
             program: "python3",
-            args: ["-c", PY_IMPORT, JSON.stringify(kinds)],
+            args: ["-I", "-c", PY_IMPORT, JSON.stringify(kinds)],
+            timeout: 120,
         });
         if (out && (out.ok || out.code === 0 || out.exitCode === 0) && out.stdout) {
             return JSON.parse(out.stdout.trim());
@@ -307,17 +315,18 @@ async function importMacToolsAsync(Process, kinds) {
     } catch (_err) {
         // Non-fatal fallback
     }
-    return { ok: true, copied: 0 };
+    return { ok: false, copied: 0, failed: 1 };
 }
 
 async function prepareWorkspaceFolderAsync(Process, spec) {
     if (!Process || typeof Process.RunAsync !== "function") {
-        return { ok: true, path: "" };
+        return { ok: false, error: "Folder access is unavailable" };
     }
     try {
         const out = await Process.RunAsync({
             program: "python3",
-            args: ["-c", PY_PREP_DIR, JSON.stringify(spec)],
+            args: ["-I", "-c", PY_PREP_DIR, JSON.stringify(spec)],
+            timeout: 180,
         });
         if (out && (out.ok || out.code === 0 || out.exitCode === 0) && out.stdout) {
             return JSON.parse(out.stdout.trim());

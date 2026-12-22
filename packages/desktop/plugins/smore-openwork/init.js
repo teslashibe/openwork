@@ -111,8 +111,10 @@ module.exports = plugin.defineWindow((ctx) => {
         moreOpen: false,
         kinds: { ins: true, skills: true, tools: true, sess: true },
         scanned: false,
-        tools: migration.FALLBACK_TOOLS,
-        claudeAuth: { found: true, email: "" },
+        tools: [],
+        scan: "pending",
+        claudeAuth: { found: false, email: "" },
+        archive: null,
         bringDone: 0,
         bringTotal: 0,
         region: "intl",
@@ -192,18 +194,12 @@ module.exports = plugin.defineWindow((ctx) => {
         if (uiState.scanned) return;
         uiState.scanned = true;
         task.spawn(async () => {
-            const [scanRes, serverConn] = await Promise.all([
-                migration.scanMacToolsAsync(Process),
-                providers.readConnectedServerProvidersAsync(Server),
-            ]);
+            const scanRes = await migration.scanMacToolsAsync(Process);
             if (disposed) return;
             uiState.tools = scanRes.tools;
+            uiState.scan = scanRes.error ? "failed" : "done";
             uiState.claudeAuth = scanRes.claudeAuth;
-            if (Object.keys(serverConn).length > 0) {
-                updateOnboarding({ connected: serverConn });
-            } else {
-                bump();
-            }
+            bump();
         });
     }
 
@@ -258,6 +254,8 @@ module.exports = plugin.defineWindow((ctx) => {
     if (forcedScreen && !uiState.forcedScreenApplied) {
         uiState.forcedScreenApplied = true;
         uiState.scanned = true;
+        uiState.scan = "done";
+        uiState.tools = migration.FALLBACK_TOOLS;
         uiState.claudeAuth = { found: true, email: "dana@larkfield.example" };
         // The account's own screens, and a sample account behind every signed-in screen.
         accountScreen = smoreAccount.showScreen(
@@ -446,7 +444,7 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // Step 1 copy-only migration runner with smooth progress updates.
+    // Only the copy process knows which files made it into this archive.
     function runBringOver() {
         const total = migration.countSelectedItems(uiState.tools, uiState.kinds);
         if (total <= 0) {
@@ -460,30 +458,14 @@ module.exports = plugin.defineWindow((ctx) => {
         uiState.bringDone = 0;
         bump();
 
-        let copyFinished = false;
-        const stepChunk = Math.max(1, Math.ceil(total / 10));
-        const tick = () => {
-            bringTickHandle = task.delay(0.14, () => {
-                if (disposed || uiState.step !== "bringing") return;
-                const cap = copyFinished ? total : Math.max(1, total - stepChunk);
-                const next = Math.min(cap, uiState.bringDone + stepChunk);
-                uiState.bringDone = next;
-                if (copyFinished && next >= total) {
-                    uiState.bringDone = total;
-                    uiState.step = "brought";
-                    bump();
-                } else {
-                    bump();
-                    tick();
-                }
-            });
-        };
-        tick();
-
         task.spawn(async () => {
-            await migration.importMacToolsAsync(Process, uiState.kinds);
-            if (disposed) return;
-            copyFinished = true;
+            const result = await migration.importMacToolsAsync(Process, uiState.kinds);
+            if (disposed || uiState.step !== "bringing") return;
+            uiState.archive = result;
+            uiState.bringDone = result.copied;
+            uiState.step = "brought";
+            if (result.dest) updateOnboarding({ archive: result.dest });
+            bump();
         });
     }
 
@@ -1190,7 +1172,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
                 // Compute header (`title`, `description`, `stepNumber`).
                 let headerTitle = "Bring your set-up over";
-                let headerLine = toolCountSentence(uiState.tools.length);
+                let headerLine = uiState.scan === "pending" ? "Looking for tools on this Mac" :
+                    uiState.scan === "failed" ? "Couldn’t check this Mac. Retry or start fresh" : toolCountSentence(uiState.tools.length);
                 let stepNum = 1;
 
                 if (step === "bringing") {
@@ -1198,8 +1181,9 @@ module.exports = plugin.defineWindow((ctx) => {
                     headerLine = "Copies only, your other tools stay as they are";
                     stepNum = 1;
                 } else if (step === "brought") {
-                    headerTitle = "Your set-up is here";
-                    headerLine = `${uiState.bringTotal || totalItems} items copied, the originals are untouched`;
+                    const archive = uiState.archive || {};
+                    headerTitle = archive.failed ? "Some items couldn’t be archived" : "Local archive";
+                    headerLine = `${uiState.bringDone} copied, ${archive.skipped || 0} skipped, ${archive.failed || 0} failed`;
                     stepNum = 1;
                 } else if (step === "models") {
                     headerTitle = "Connect your models";
@@ -1247,13 +1231,14 @@ module.exports = plugin.defineWindow((ctx) => {
                     );
                     const kindDefs = [
                         ["ins", "Instructions"],
-                        ["skills", "Skills"],
-                        ["tools", "Connected tools"],
+                        ["skills", "Skill guides"],
+                        ["tools", "Tool names"],
                         ["sess", "Past sessions"],
                     ];
                     bodyNodes = [
                         parts.section("Found on this Mac", [
-                            parts.listCard("found-tools-list", toolRows),
+                            toolRows.length ? parts.listCard("found-tools-list", toolRows) :
+                                ui.text(headerLine, { size: 13, color: "text-weak", wrap: true }),
                         ]),
                         parts.section("What to bring", [
                             ui.row({ w: "full", gap: 20, wrap: true }, kindDefs.map(([k, label]) =>
@@ -1268,6 +1253,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 }),
                             )),
                         ]),
+                        ui.text("Save a local archive for review. Instructions, skill guides and transcripts may contain private text. Only tool names are saved. Nothing runs automatically", { size: 13, color: "text-weak", wrap: true }),
                     ];
                     footerLeft = [
                         ui.button({
@@ -1283,9 +1269,16 @@ module.exports = plugin.defineWindow((ctx) => {
                     footerRight = [
                         ui.button({
                             key: "bring-it-over",
-                            text: "Bring it over",
+                            text: uiState.scan === "failed" ? "Retry" : "Save archive",
+                            disabled: !totalItems && uiState.scan !== "failed",
                             variant: "primary",
-                            onPress: view.Handler(() => runBringOver()),
+                            onPress: view.Handler(() => {
+                                if (uiState.scan !== "failed") return runBringOver();
+                                uiState.scanned = false;
+                                uiState.scan = "pending";
+                                ensureScanned();
+                                bump();
+                            }),
                         }),
                     ];
                 }
@@ -1294,7 +1287,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 else if (step === "bringing") {
                     const tot = Math.max(1, uiState.bringTotal || totalItems || 1);
                     const cur = Math.min(tot, uiState.bringDone);
-                    bodyNodes = [
+                    bodyNodes = forcedScreen ? [
                         parts.section(`${cur} of ${tot} items`, [
                             ui.progressBar({
                                 key: "bringing-progress",
@@ -1304,7 +1297,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 label: "Items copied",
                             }),
                         ]),
-                    ];
+                    ] : [ui.text(`Archiving up to ${tot} items on this Mac…`, { size: 14, color: "text-weak" })];
                     footerRight = [
                         ui.button({
                             key: "bringing-disabled",
@@ -1330,7 +1323,17 @@ module.exports = plugin.defineWindow((ctx) => {
                             });
                         })
                         .filter(Boolean);
-                    bodyNodes = [parts.listCard("copied-tools-list", copiedRows)];
+                    bodyNodes = forcedScreen ? [parts.listCard("copied-tools-list", copiedRows)] : [
+                        ui.text(uiState.archive.dest
+                            ? "Review the files in Finder. The archive includes up to 200 transcripts per tool and an index of up to 500 OpenCode sessions"
+                            : "Couldn’t finish the archive. Check your file permissions and available space", { size: 14, wrap: true }),
+                        uiState.archive.dest ? ui.button({ text: "Show in Finder", variant: "outline",
+                            onPress: view.Handler(() => System.Reveal(uiState.archive.dest)) }) : null,
+                    ];
+                    footerLeft = [ui.button({ text: "Back", variant: "ghost", onPress: view.Handler(() => {
+                        uiState.step = "bring";
+                        bump();
+                    }) })];
                     footerRight = [
                         ui.button({
                             key: "brought-continue",
@@ -2192,6 +2195,17 @@ module.exports = plugin.defineWindow((ctx) => {
     });
 
     // 8. Commands & slash commands (`/setup` and `/squad`).
+    ctx.AddCommand({
+        id: "show-archive",
+        title: "S’more OpenWork: Show last archive in Finder",
+        section: "general",
+        run() {
+            const dest = readOnboarding().archive;
+            if (dest) System.Reveal(dest);
+            else Toast.Info("No archive yet", "Use /setup to save a local archive");
+        },
+    });
+
     ctx.AddCommand({
         id: "run-setup",
         title: "S’more OpenWork: Run set-up",
