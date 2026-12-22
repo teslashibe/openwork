@@ -94,6 +94,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const ownNameEditor = ctx.CreateEditor("");
     const ownUrlEditor = ctx.CreateEditor("");
     const ownKeyEditor = ctx.CreateEditor("");
+    const ownModelEditor = ctx.CreateEditor("");
     const repoUrlEditor = ctx.CreateEditor("");
     const authSecondEditor = ctx.CreateEditor("");
 
@@ -136,7 +137,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     let disposed = false;
     let oauthPollHandle = null;
-    let bringTickHandle = null;
+    let oauth = { phase: "idle" };
     let browser = { phase: "idle" };
     let autoDialogScheduled = false;
     let authCoolHandle = null;
@@ -146,10 +147,13 @@ module.exports = plugin.defineWindow((ctx) => {
             task.cancel(oauthPollHandle);
             oauthPollHandle = null;
         }
-        if (bringTickHandle != null) {
-            task.cancel(bringTickHandle);
-            bringTickHandle = null;
+        const pending = oauth;
+        oauth = { phase: "idle" };
+        if (pending.phase === "waiting") {
+            task.spawn(() => providers.cancelBrowserOAuthAsync(Server, pending.serverId, pending.attempt.attemptID));
         }
+        uiState.oauthUrl = "";
+        connectKeyEditor.SetText("");
     }
 
     ctx.Disposing.Connect(() => {
@@ -206,11 +210,73 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    // A catalog entry alone does not mean its provider has a working connection.
+    // Only publish the most recent response when plugins load in quick succession.
+    let discovery = null;
+    const localModels = {};
+    async function refreshModels() {
+        const request = {};
+        discovery = request;
+        const serverConn = await providers.readConnectedServerProvidersAsync(Server);
+        if (disposed || discovery !== request) return;
+        const catalog = Models.List();
+        const connected = {};
+        const discovered = {};
+        for (const a of providers.ALL_ACCOUNTS) {
+            const local = a.key === "lm" || a.key === "ollama";
+            const ids = catalog.filter((m) => m.providerId === a.serverId && m.modelId &&
+                (!local || (localModels[a.key] || []).includes(m.modelId))).map((m) => m.modelId);
+            connected[a.key] = Boolean(ids.length && (local || serverConn[a.key]));
+            discovered[a.key] = connected[a.key] ? ids : [];
+        }
+        const prev = readOnboarding();
+        if (JSON.stringify(prev.connected) !== JSON.stringify(connected) || JSON.stringify(prev.discovered) !== JSON.stringify(discovered)) {
+            updateOnboarding({ connected, discovered });
+        }
+        return connected;
+    }
+
+    async function refreshLocal() {
+        const addresses = readOnboarding().localAddresses || {};
+        for (const key of ["ollama", "lm"]) {
+            if (!addresses[key]) continue;
+            const result = await providers.probeLocalServerAsync(Http, key, addresses[key]);
+            if (disposed) return;
+            localModels[key] = result.list;
+        }
+        await refreshModels();
+    }
+
+    async function confirmProvider(key) {
+        const current = uiState.step;
+        const connection = oauth;
+        connectKeyEditor.SetText("");
+        ownKeyEditor.SetText("");
+        veniceKeyEditor.SetText("");
+        await refreshModels();
+        for (let i = 0; i < 12 && !readOnboarding().connected[key]; i++) {
+            if (disposed || uiState.step !== current || connection !== oauth) return;
+            await task.wait(0.25);
+        }
+        if (disposed || uiState.step !== current || connection !== oauth) return;
+        if (!readOnboarding().connected[key]) {
+            uiState.connectError = "No models available yet. Go back and refresh models, or check your connection";
+        } else {
+            uiState.connectError = "";
+            uiState.step = "models";
+        }
+        bump();
+    }
+
     // Optional `--openwork-screen=<name>` launch override for headless visual verification (`--snap` / `--tree`).
     const forcedScreen = App && typeof App.Arg === "function" ? App.Arg("openwork-screen") : null;
     if (!forcedScreen) {
+        Models.Changed.Connect(refreshModels);
+        Server.OnEvent("integration.updated").Connect(refreshModels);
+        task.spawn(refreshLocal);
         task.spawn(async () => {
-            await providers.seedOpenWorkDefaultsAsync(Process);
+            const result = await providers.seedOpenWorkDefaultsAsync(Process);
+            if (!disposed && !result.ok) Toast.Error("Couldn’t prepare OpenWork", result.error || "Check your OpenCode settings");
         });
     }
 
@@ -360,7 +426,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 };
             } else if (clean.startsWith("connect-")) {
                 uiState.step = "connect";
-                uiState.prov = clean.slice(8);
+                uiState.prov = clean === "connect-claudeweb" ? "claude" : clean.slice(8);
                 if (uiState.prov === "lm") {
                     localAddrEditor.SetText("http://localhost:1234");
                 } else if (uiState.prov === "ollama") {
@@ -410,6 +476,9 @@ module.exports = plugin.defineWindow((ctx) => {
     // Start browser OAuth flow and poll completion in the background.
     function beginBrowserFlow(flowKey) {
         stopTimers();
+        const request = { phase: "starting" };
+        oauth = request;
+        connectKeyEditor.SetText("");
         uiState.step = "connect";
         uiState.prov = flowKey;
         uiState.oauthUrl = "";
@@ -419,7 +488,19 @@ module.exports = plugin.defineWindow((ctx) => {
 
         task.spawn(async () => {
             const started = await providers.startBrowserOAuthAsync({ Server, System }, flowKey);
-            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+            if (disposed || oauth !== request || uiState.step !== "connect" || uiState.prov !== flowKey) {
+                if (started.ok) await providers.cancelBrowserOAuthAsync(Server, started.serverId, started.attemptId);
+                return;
+            }
+            if (!started.ok) {
+                oauth = { phase: "failed" };
+                uiState.connectError = started.error;
+                bump();
+                return;
+            }
+            const pending = { phase: "waiting", attempt: started.attempt, serverId: started.serverId };
+            oauth = pending;
+            System.OpenExternal(started.url);
             uiState.oauthUrl = started.url;
             uiState.oauthAttemptId = started.attemptId;
             uiState.oauthServerId = started.serverId;
@@ -429,15 +510,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 const pollOnce = () => {
                     oauthPollHandle = task.delay(1.5, () => {
                         task.spawn(async () => {
-                            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+                            if (disposed || oauth !== pending || uiState.step !== "connect" || uiState.prov !== flowKey) return;
                             const status = await providers.pollBrowserOAuthAsync(Server, started.serverId, started.attemptId);
-                            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
-                            if (status.done) {
+                            if (disposed || oauth !== pending || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+                            if (status.done || Date.now() >= started.attempt.time.expires) {
+                                oauth = { phase: status.ok ? "complete" : "failed" };
+                                uiState.oauthUrl = "";
                                 if (status.ok) {
-                                    const acctKey = flowKey === "claudeweb" ? "claude" : flowKey;
-                                    updateOnboarding({ connected: { [acctKey]: true } });
-                                    uiState.step = "models";
-                                    bump();
+                                    await confirmProvider(flowKey);
                                 } else {
                                     uiState.connectError = "Sign-in did not complete, try opening the browser link again";
                                     bump();
@@ -1200,13 +1280,9 @@ module.exports = plugin.defineWindow((ctx) => {
                             return;
                         }
                         if (acct.key === "claude") {
-                            if (uiState.claudeAuth && uiState.claudeAuth.found) {
-                                uiState.step = "connect";
-                                uiState.prov = "claude";
-                                bump();
-                            } else {
-                                beginBrowserFlow("claudeweb");
-                            }
+                            uiState.step = "connect";
+                            uiState.prov = "claude";
+                            bump();
                             return;
                         }
                         const flow = providers.FLOWS[acct.key];
@@ -1226,6 +1302,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ownNameEditor.SetText("");
                         ownUrlEditor.SetText("");
                         ownKeyEditor.SetText("");
+                        ownModelEditor.SetText("");
                         uiState.step = "connect";
                         uiState.prov = acct.key;
                         bump();
@@ -1241,6 +1318,9 @@ module.exports = plugin.defineWindow((ctx) => {
         size: "large",
         radius: 12,
         onDismiss() {
+            stopTimers();
+            ownKeyEditor.SetText("");
+            veniceKeyEditor.SetText("");
             if (readOnboarding().stage === "setup") {
                 updateOnboarding({ stage: "done" });
                 task.spawn(async () => {
@@ -1267,6 +1347,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ownNameEditor.Version(),
                 ownUrlEditor.Version(),
                 ownKeyEditor.Version(),
+                ownModelEditor.Version(),
                 repoUrlEditor.Version(),
             ].join(":");
 
@@ -1274,8 +1355,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 const hasSmore = st.account === "in";
                 const conn = st.connected || {};
                 // S’more's models are there once a workspace is chosen, not at sign-in alone.
-                const anyModelReady =
-                    smoreAccount.state().phase === "ready" || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key]));
+                const smoreReady = hasSmore && smoreAccount.models().length > 0;
+                const anyModelReady = smoreReady || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key] && (forcedScreen || (st.discovered && st.discovered[a.key] && st.discovered[a.key].length))));
                 const totalItems = migration.countSelectedItems(uiState.tools, uiState.kinds);
 
                 // Compute header (`title`, `description`, `stepNumber`).
@@ -1296,7 +1377,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 } else if (step === "models") {
                     headerTitle = "Connect your models";
                     headerLine = hasSmore
-                        ? "S’more is ready, add your own accounts any time"
+                        ? smoreReady ? "S’more models are available" : "Signed in. Waiting for available models"
                         : "Connect an account, or sign in to S’more";
                     stepNum = 2;
                 } else if (step === "venice") {
@@ -1466,7 +1547,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         title: "S’more",
                         description: smoreLine,
                         right: hasSmore
-                            ? ui.badge({ text: "Connected", variant: "success" })
+                            ? ui.badge({ text: smoreReady ? "Models available" : "Signed in", variant: smoreReady ? "success" : "neutral" })
                             : ui.button({
                                 key: "prov-signin-smore",
                                 text: "Sign in",
@@ -1501,6 +1582,10 @@ module.exports = plugin.defineWindow((ctx) => {
                             }),
                         ]),
                         uiState.moreOpen ? parts.listCard("models-more-list", moreRows) : null,
+                        ui.button({ text: "Refresh models", variant: "ghost", onPress: view.Handler(async () => {
+                            await refreshLocal();
+                            if (hasSmore && !smoreReady) await smoreAccount.signedIn(false);
+                        }) }),
                     ];
                     footerLeft = [
                         ui.button({
@@ -1512,6 +1597,11 @@ module.exports = plugin.defineWindow((ctx) => {
                                 bump();
                             }),
                         }),
+                        ui.button({ key: "models-later", text: "Set up later", variant: "ghost", onPress: view.Handler(() => {
+                            uiState.step = "folder";
+                            uiState.connectError = "";
+                            bump();
+                        }) }),
                     ];
                     footerRight = [
                         ui.button({
@@ -1557,9 +1647,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         );
                         uiState.connectBusy = false;
                         if (res.ok) {
-                            updateOnboarding({ connected: { venice: true } });
-                            uiState.step = "models";
-                            bump();
+                            await confirmProvider("venice");
                         } else {
                             uiState.connectError = res.error || "Could not connect Venice";
                             bump();
@@ -1639,15 +1727,14 @@ module.exports = plugin.defineWindow((ctx) => {
                     let badgeText = "";
                     let badgeVariant = "neutral";
                     if (pv.kind === "browser") {
-                        statusText = "Finish signing in there, this window moves on by itself";
-                        badgeText = "Waiting";
+                        statusText = oauth.phase === "waiting" ? oauth.attempt.instructions || "Finish in your browser" : pv.line;
+                        badgeText = oauth.phase === "failed" ? "Try again" : oauth.phase === "complete" ? "Checking models" : "Waiting";
                         badgeVariant = "neutral";
                     } else if (pv.kind === "found") {
                         statusText = uiState.claudeAuth && uiState.claudeAuth.email
                             ? `Signed in as ${uiState.claudeAuth.email}`
-                            : "Claude credentials detected on this Mac";
-                        badgeText = "Found on this Mac";
-                        badgeVariant = "success";
+                            : "Run claude auth login in Terminal, then check your sign-in here";
+                        badgeText = "";
                     } else if (pv.kind === "local") {
                         statusText = up
                             ? `Running at ${hostLabel}, ${loc.models} ${loc.models === 1 ? "model" : "models"} found`
@@ -1684,9 +1771,10 @@ module.exports = plugin.defineWindow((ctx) => {
                                 right: [
                                     ui.button({
                                         text: "Copy link",
+                                        disabled: !uiState.oauthUrl,
                                         variant: "ghost",
                                         onPress: view.Handler(() => {
-                                            const link = uiState.oauthUrl || pv.fallbackUrl || "";
+                                            const link = uiState.oauthUrl;
                                             if (link) {
                                                 System.CopyText(link);
                                                 Toast.Info("Link copied");
@@ -1694,13 +1782,16 @@ module.exports = plugin.defineWindow((ctx) => {
                                         }),
                                     }),
                                     ui.button({
-                                        text: "Open again",
+                                        text: "Start again",
                                         variant: "outline",
                                         onPress: view.Handler(() => beginBrowserFlow(uiState.prov)),
                                     }),
                                 ],
                             }),
                         );
+                        if (oauth.phase === "waiting" && (oauth.attempt.mode === "code" || oauth.attempt.paste)) {
+                            rows.push(authField("oauth-code", "Code or redirect URL", connectKeyEditor, "", { secure: true }));
+                        }
                     }
 
                     if (pv.region) {
@@ -1826,6 +1917,17 @@ module.exports = plugin.defineWindow((ctx) => {
                                 }),
                             }),
                             parts.listRow({
+                                key: "connect-own-model",
+                                title: "Model ID",
+                                description: "Use the exact ID from your provider",
+                                right: ui.field({
+                                    key: "connect-own-model-input",
+                                    editor: ownModelEditor,
+                                    placeholder: "Model ID",
+                                    w: 330,
+                                }),
+                            }),
+                            parts.listRow({
                                 key: "connect-own-key",
                                 title: "API key",
                                 description: "Kept on this Mac",
@@ -1859,22 +1961,24 @@ module.exports = plugin.defineWindow((ctx) => {
                                 bump();
                             }),
                         }),
-                        uiState.prov === "claude"
-                            ? ui.button({
-                                key: "connect-claude-other",
-                                text: "Use another account",
-                                variant: "ghost-muted",
-                                onPress: view.Handler(() => beginBrowserFlow("claudeweb")),
-                            })
-                            : null,
                     ];
 
                     if (pv.kind === "browser") {
+                        const canPaste = oauth.phase === "waiting" && (oauth.attempt.mode === "code" || oauth.attempt.paste);
                         footerRight = [
                             ui.button({
-                                text: "Waiting for sign-in",
+                                text: canPaste ? "Submit code" : oauth.phase === "failed" ? "Retry" : "Waiting for sign-in",
                                 variant: "neutral",
-                                disabled: true,
+                                disabled: !canPaste && oauth.phase !== "failed",
+                                onPress: view.Handler(async () => {
+                                    if (!canPaste) return beginBrowserFlow(uiState.prov);
+                                    const pending = oauth;
+                                    const ok = await providers.finishBrowserOAuthAsync(Server, uiState.oauthServerId, uiState.oauthAttemptId, connectKeyEditor.Text().trim());
+                                    if (oauth !== pending) return;
+                                    connectKeyEditor.SetText("");
+                                    uiState.connectError = ok ? "" : "Couldn’t verify that code. Start again";
+                                    bump();
+                                }),
                             }),
                         ];
                     } else if (pv.kind === "local" && !up) {
@@ -1902,15 +2006,22 @@ module.exports = plugin.defineWindow((ctx) => {
                                     if (pv.kind === "found") {
                                         const r = await providers.connectLocalClaudeAsync({ Server });
                                         ok = r.ok;
+                                        err = r.error || "";
                                     } else if (pv.kind === "local") {
                                         const addr = localAddrEditor.Text().trim() || pv.defaultAddr;
+                                        const probe = await providers.probeLocalServerAsync(Http, pv.key, addr);
                                         const r = await providers.saveLocalProviderAsync(
                                             { Process, Server },
                                             pv.key,
                                             addr,
-                                            loc ? loc.list : [],
+                                            probe.list,
                                         );
+                                        if (r.ok) {
+                                            localModels[pv.key] = probe.list;
+                                            updateOnboarding({ localAddresses: Object.assign({}, readOnboarding().localAddresses, { [pv.key]: addr }) });
+                                        }
                                         ok = r.ok;
+                                        err = r.error || "";
                                     } else if (pv.kind === "key") {
                                         const key = connectKeyEditor.Text().trim();
                                         let extraCfg = null;
@@ -1936,9 +2047,10 @@ module.exports = plugin.defineWindow((ctx) => {
                                         const customName = ownNameEditor.Text().trim() || "Custom provider";
                                         const baseURL = ownUrlEditor.Text().trim();
                                         const key = ownKeyEditor.Text().trim();
-                                        if (!baseURL || !key) {
+                                        const model = ownModelEditor.Text().trim();
+                                        if (!/^(https:\/\/[a-z0-9.-]+|http:\/\/(127\.0\.0\.1|localhost))(:\d+)?(\/[^\s?#]*)?$/i.test(baseURL) || !key || !model) {
                                             ok = false;
-                                            err = "Enter both a Base URL and an API key";
+                                            err = "Enter an HTTPS or localhost address, a model ID and an API key";
                                         } else {
                                             const r = await providers.saveProviderKeyAsync(
                                                 { Server, Process, Secrets },
@@ -1949,7 +2061,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                                     name: customName,
                                                     package: "@opencode/ai/providers/openai-compatible",
                                                     baseURL,
-                                                    models: [["default", customName]],
+                                                    models: [[model, model]],
                                                 },
                                             );
                                             ok = r.ok;
@@ -1962,9 +2074,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
                                     uiState.connectBusy = false;
                                     if (ok) {
-                                        updateOnboarding({ connected: { [pv.key]: true } });
-                                        uiState.step = "models";
-                                        bump();
+                                        await confirmProvider(pv.key);
                                     } else {
                                         uiState.connectError = err || "Could not connect provider";
                                         bump();

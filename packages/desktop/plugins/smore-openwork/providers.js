@@ -1,6 +1,7 @@
 // Provider catalog, live Ollama / LM Studio probes, and live OpenCode server integration
 // wiring for Set-up Step 2 (`DesktopModels.dc.html`, `DesktopVenice.dc.html`, `DesktopConnect*.dc.html`).
 
+const config = require("./config");
 const PRIMARY_ACCOUNTS = [
     { key: "venice", serverId: "venice", init: "V", name: "Venice", line: "Private, open-weight models" },
     { key: "or", serverId: "openrouter", init: "OR", name: "OpenRouter", line: "Free models with a free account" },
@@ -49,17 +50,10 @@ const FLOWS = {
         init: "CL",
         name: "Claude",
         kind: "found",
-        line: "Found a Claude sign-in on this Mac",
-        cta: "Use this sign-in",
-    },
-    claudeweb: {
-        key: "claude",
-        serverId: "claude-agent",
-        init: "CL",
-        name: "Claude",
-        kind: "browser",
-        line: "Claude opens in your browser",
-        fallbackUrl: "https://claude.ai/login",
+        line: "Connect through Claude Code on this Mac",
+        cta: "Check Claude sign-in",
+        site: "Set up Claude Code",
+        siteUrl: "https://code.claude.com/docs/en/setup",
     },
     ali: {
         key: "ali",
@@ -166,20 +160,6 @@ const BAILIAN_MODELS = [
 ];
 
 const PY_WRITE_PROVIDER_CFG = `
-import json, os, sys
-
-payload = json.loads(sys.argv[1])
-home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_DIRS_ROOT") or os.path.expanduser("~")
-cfg_dir = os.path.join(home, ".config", "opencode")
-os.makedirs(cfg_dir, exist_ok=True)
-cfg_path = os.path.join(cfg_dir, "opencode.json")
-data = {}
-if os.path.isfile(cfg_path):
-    try:
-        data = json.load(open(cfg_path, "r", encoding="utf-8"))
-    except Exception:
-        data = {}
-
 providers = data.setdefault("providers", {})
 pid = payload["id"]
 entry = providers.get(pid) or {}
@@ -189,6 +169,8 @@ if payload.get("package"):
     entry["package"] = payload["package"]
 settings = entry.setdefault("settings", {})
 if payload.get("baseURL"):
+    if pid == "custom" and entry.get("settings", {}).get("baseURL", payload["baseURL"]) != payload["baseURL"]:
+        raise ValueError("Existing custom provider uses another address")
     settings["baseURL"] = payload["baseURL"]
 if payload.get("models"):
     models = entry.setdefault("models", {})
@@ -199,24 +181,24 @@ if payload.get("models"):
             "limit": {"context": 262144, "output": 65536},
         })
 providers[pid] = entry
-
-with open(cfg_path + ".tmp", "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2)
-os.replace(cfg_path + ".tmp", cfg_path)
-print(json.dumps({"ok": True}))
 `;
+
+function success(response) {
+    return response && response.status >= 200 && response.status < 300;
+}
 
 async function probeLocalServerAsync(Http, kind, rawAddr) {
     const base = String(rawAddr || "").trim().replace(/\/+$/, "");
-    if (!base || !Http || typeof Http.FetchAsync !== "function") {
+    if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/v1)?$/i.test(base) || !Http || typeof Http.FetchAsync !== "function") {
         return { running: false, models: 0, list: [] };
     }
-    const url = kind === "ollama" ? `${base}/api/tags` : `${base}/v1/models`;
+    const root = base.replace(/\/v1$/, "");
+    const url = kind === "ollama" ? `${root}/api/tags` : `${root}/v1/models`;
     try {
         const res = await Http.FetchAsync({
             method: "GET",
             url,
-            timeoutMs: 1800,
+            timeout: 3,
         });
         if (res && res.status >= 200 && res.status < 300) {
             let parsed = res.json;
@@ -238,70 +220,55 @@ async function probeLocalServerAsync(Http, kind, rawAddr) {
 }
 
 async function saveProviderKeyAsync(services, providerId, apiKey, extraCfg) {
-    const { Server, Process, Secrets } = services;
+    const { Server, Process } = services;
     const trimmed = String(apiKey || "").trim();
     if (!trimmed) {
         return { ok: false, error: "Paste an API key first" };
     }
-    if (Secrets && typeof Secrets.SetAsync === "function") {
-        try {
-            await Secrets.SetAsync(`key.${providerId}`, trimmed);
-        } catch (_err) {
-            // Optional OS keychain backup
-        }
+    if (!Server || !Server.IsLive()) return { ok: false, error: "Connect to the OpenCode server first" };
+    if (!Server.IsLocal()) return { ok: false, error: "Select the local OpenCode server to save a key on this Mac" };
+    if (extraCfg) {
+        const saved = await config.write(Process, PY_WRITE_PROVIDER_CFG, extraCfg);
+        if (!saved.ok) return saved;
     }
-    if (extraCfg && Process && typeof Process.RunAsync === "function") {
-        try {
-            await Process.RunAsync({
-                program: "python3",
-                args: ["-c", PY_WRITE_PROVIDER_CFG, JSON.stringify(extraCfg)],
-            });
-        } catch (_err) {
-            // Non-fatal
+    try {
+        // New providers appear asynchronously after the config watcher reads the file.
+        if (extraCfg) {
+            // A plain GET flattens HTTP errors to status 0 in the desktop host.
+            // A timed request preserves 404 while the new integration loads.
+            for (let i = 0; i < 10; i++) {
+                const info = await Server.RequestAsync("GET", `/api/integration/${Server.EncodeUri(providerId)}`, null, { timeout: 3 });
+                if (success(info)) break;
+                if ((info.status !== 404 && info.status !== 503) || i === 9) return { ok: false, error: "Provider isn’t available yet. Check the address and try again" };
+                await task.wait(0.35);
+            }
         }
-    }
-    if (Server && typeof Server.RequestAsync === "function" && Server.IsLive()) {
-        try {
-            await Server.RequestAsync(
-                "POST",
-                `/api/integration/${Server.EncodeUri(providerId)}/connect/key`,
-                { key: trimmed },
-            );
+        if (!Server.IsLocal()) return { ok: false, error: "Return to the local OpenCode server to save this key" };
+        const result = await Server.RequestAsync(
+            "POST", `/api/integration/${Server.EncodeUri(providerId)}/connect/key`, { key: trimmed },
+        );
+        if (success(result)) {
             Server.Invalidate("/api/integration");
-        } catch (_err) {
-            // Custom providers may only live in opencode.json + Secrets
+            return { ok: true };
         }
+    } catch (_err) {
+        // The runtime owns the credential. Never keep a second, unusable copy.
     }
-    return { ok: true };
+    return { ok: false, error: "The server couldn’t save this key. Check the provider and try again." };
 }
 
 async function saveLocalProviderAsync(services, kind, rawAddr, discoveredModels) {
     const { Process, Server } = services;
     const base = String(rawAddr || "").trim().replace(/\/+$/, "");
-    const baseURL = kind === "ollama" && !base.endsWith("/v1") ? `${base}/v1` : base;
+    const baseURL = base.endsWith("/v1") ? base : `${base}/v1`;
     const id = kind === "ollama" ? "ollama" : "lmstudio";
     const name = kind === "ollama" ? "Ollama" : "LM Studio";
-    const models = (discoveredModels && discoveredModels.length > 0 ? discoveredModels : ["default"]).map((m) => [m, m]);
-    if (Process && typeof Process.RunAsync === "function") {
-        try {
-            await Process.RunAsync({
-                program: "python3",
-                args: [
-                    "-c",
-                    PY_WRITE_PROVIDER_CFG,
-                    JSON.stringify({
-                        id,
-                        name,
-                        package: "@opencode/ai/providers/openai-compatible",
-                        baseURL,
-                        models,
-                    }),
-                ],
-            });
-        } catch (_err) {
-            // Non-fatal
-        }
-    }
+    if (!base || !discoveredModels || !discoveredModels.length) return { ok: false, error: "Load a model and check again" };
+    const models = discoveredModels.map((m) => [m, m]);
+    const result = await config.write(Process, PY_WRITE_PROVIDER_CFG, {
+        id, name, package: "@opencode/ai/providers/openai-compatible", baseURL, models,
+    });
+    if (!result.ok) return result;
     if (Server && typeof Server.Invalidate === "function") {
         Server.Invalidate("/api/integration");
     }
@@ -315,10 +282,11 @@ async function connectLocalClaudeAsync(services) {
             const info = await Server.RequestAsync("GET", "/api/integration/claude-agent");
             const methods = (info && info.json && info.json.data && info.json.data.methods) || [];
             const ext = methods.find((m) => m && m.type === "external") || methods[0];
-            if (ext && ext.type === "external") {
-                await Server.RequestAsync("POST", "/api/integration/claude-agent/connect/external", {
+            if (success(info) && ext && ext.type === "external") {
+                const result = await Server.RequestAsync("POST", "/api/integration/claude-agent/connect/external", {
                     methodID: ext.id,
                 });
+                if (!success(result)) return { ok: false };
                 Server.Invalidate("/api/integration");
                 return { ok: true };
             }
@@ -326,44 +294,64 @@ async function connectLocalClaudeAsync(services) {
             // Fall through
         }
     }
-    return { ok: true };
+    return { ok: false, error: "Couldn’t connect the Claude account on this Mac" };
 }
 
 async function startBrowserOAuthAsync(services, flowKey) {
-    const { Server, System } = services;
+    const { Server } = services;
     const flow = FLOWS[flowKey] || FLOWS.anti;
-    let url = flow.fallbackUrl || "https://makesmores.com";
+    let url = "";
     let attemptId = "";
-    let serverId = flow.serverId;
+    const serverId = flow.serverId;
+    let attempt = null;
 
     if (Server && typeof Server.RequestAsync === "function" && Server.IsLive()) {
         try {
             const info = await Server.RequestAsync("GET", `/api/integration/${Server.EncodeUri(serverId)}`);
             const methods = (info && info.json && info.json.data && info.json.data.methods) || [];
             const oauthMethod = methods.find((m) => m && m.type === "oauth");
-            if (oauthMethod) {
+            if (success(info) && oauthMethod) {
                 const started = await Server.RequestAsync(
                     "POST",
                     `/api/integration/${Server.EncodeUri(serverId)}/connect/oauth`,
                     { methodID: oauthMethod.id },
                 );
-                const data = started && started.json && started.json.data;
-                if (data && typeof data.url === "string" && data.url) {
+                const data = success(started) && started.json && started.json.data;
+                if (data && typeof data.url === "string" && /^https:\/\//i.test(data.url)) {
                     url = data.url;
+                    attempt = data;
                 }
                 if (data && typeof data.attemptID === "string") {
                     attemptId = data.attemptID;
                 }
             }
         } catch (_err) {
-            // Keep fallback browser sign-in URL
+            // Only a URL from a live attempt can complete this connection.
         }
     }
 
-    if (System && typeof System.OpenExternal === "function" && url) {
-        System.OpenExternal(url);
+    if (!url || !attemptId || !attempt.time || !(attempt.time.expires > Date.now()) || !["auto", "code"].includes(attempt.mode)) {
+        if (attemptId) await cancelBrowserOAuthAsync(Server, serverId, attemptId);
+        return { ok: false, error: `Couldn’t start ${flow.name} sign-in. Try again from Providers.`, url: "", attemptId: "", serverId };
     }
-    return { url, attemptId, serverId };
+    return { ok: true, url, attemptId, serverId, attempt };
+}
+
+async function cancelBrowserOAuthAsync(Server, serverId, attemptId) {
+    try {
+        await Server.RequestAsync("DELETE", `/api/integration/${Server.EncodeUri(serverId)}/connect/oauth/${Server.EncodeUri(attemptId)}`);
+    } catch (_err) {
+        // A disconnected server expires its own attempts.
+    }
+}
+
+async function finishBrowserOAuthAsync(Server, serverId, attemptId, code) {
+    try {
+        const path = `/api/integration/${Server.EncodeUri(serverId)}/connect/oauth/${Server.EncodeUri(attemptId)}`;
+        return success(await Server.RequestAsync("POST", `${path}/complete`, { code }));
+    } catch (_err) {
+        return false;
+    }
 }
 
 async function pollBrowserOAuthAsync(Server, serverId, attemptId) {
@@ -375,7 +363,8 @@ async function pollBrowserOAuthAsync(Server, serverId, attemptId) {
             "GET",
             `/api/integration/${Server.EncodeUri(serverId)}/connect/oauth/${Server.EncodeUri(attemptId)}`,
         );
-        const st = res && res.json && res.json.data;
+        if (!success(res)) return { done: true, ok: false };
+        const st = res.json && res.json.data;
         if (st && (st.status === "complete" || st.status === "connected" || st.status === "succeeded")) {
             Server.Invalidate("/api/integration");
             return { done: true, ok: true };
@@ -396,22 +385,19 @@ async function readConnectedServerProvidersAsync(Server) {
     try {
         const res = await Server.RequestAsync("GET", "/api/integration");
         const list = (res && res.json && (res.json.data || res.json)) || [];
-        if (!Array.isArray(list)) {
+        if (!success(res) || !Array.isArray(list)) {
             return {};
         }
         const map = {};
         for (const item of list) {
             if (!item || !item.id) continue;
             const conns = Array.isArray(item.connections) ? item.connections : [];
-            const active = conns.some((c) => c && (c.credential || c.active || !c.status));
+            const active = !item.problem && !(item.experimental && item.experimental.status) && conns.some((c) => c && c.type && !c.status);
             if (active) {
                 for (const a of ALL_ACCOUNTS) {
                     if (a.serverId === item.id) {
                         map[a.key] = true;
                     }
-                }
-                if (item.id === "anthropic") {
-                    map.claude = true;
                 }
             }
         }
@@ -422,14 +408,11 @@ async function readConnectedServerProvidersAsync(Server) {
 }
 
 const PY_SEED_DEFAULTS = `
-import json, os, shutil, sys
-
-home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_DIRS_ROOT") or os.path.expanduser("~")
-cfg_dir = os.path.join(home, ".config", "opencode")
-os.makedirs(cfg_dir, exist_ok=True)
-cfg_path = os.path.join(cfg_dir, "opencode.json")
-
-defaults = json.loads(sys.argv[1])
+import shutil
+defaults = payload
+if paths:
+    print(json.dumps({"ok":True, "changed":False}))
+    sys.exit(0)
 bundled_candidates = []
 exe_dir = os.path.dirname(os.path.abspath(sys.executable))
 for cand in (
@@ -485,13 +468,6 @@ if bundled_dir:
                 else:
                     shutil.copytree(src_target, d_item, symlinks=False)
 
-data = {}
-if os.path.isfile(cfg_path):
-    try:
-        data = json.load(open(cfg_path, "r", encoding="utf-8"))
-    except Exception:
-        data = {}
-
 data.setdefault("$schema", "https://opencode.ai/config.json")
 providers = data.setdefault("providers", {})
 for pid, pspec in (defaults.get("providers") or {}).items():
@@ -514,11 +490,6 @@ if not has_agy:
 exp = data.setdefault("experimental", {})
 exp.setdefault("artifacts", True)
 
-with open(cfg_path + ".tmp", "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2, ensure_ascii=False)
-    f.write("\\n")
-os.replace(cfg_path + ".tmp", cfg_path)
-print(json.dumps({"ok": True}))
 `;
 
 async function seedOpenWorkDefaultsAsync(Process) {
@@ -570,15 +541,7 @@ async function seedOpenWorkDefaultsAsync(Process) {
             },
         },
     };
-    try {
-        await Process.RunAsync({
-            program: "python3",
-            args: ["-c", PY_SEED_DEFAULTS, JSON.stringify(embeddedDefaults)],
-        });
-        return { ok: true };
-    } catch (_err) {
-        return { ok: false };
-    }
+    return config.write(Process, PY_SEED_DEFAULTS, embeddedDefaults);
 }
 
 module.exports = {
@@ -594,6 +557,8 @@ module.exports = {
     saveLocalProviderAsync,
     connectLocalClaudeAsync,
     startBrowserOAuthAsync,
+    cancelBrowserOAuthAsync,
+    finishBrowserOAuthAsync,
     pollBrowserOAuthAsync,
     readConnectedServerProvidersAsync,
     seedOpenWorkDefaultsAsync,
