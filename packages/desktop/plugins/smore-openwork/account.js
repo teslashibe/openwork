@@ -42,7 +42,7 @@ function start() {
 }
 
 function attemptOf(state) {
-    return state.phase === "out" ? 0 : state.attempt;
+    return state.attempt || 0;
 }
 
 function enter(state, workspaces, workspace) {
@@ -73,12 +73,12 @@ function step(state, event) {
         }
         case "signed_out":
             // Also from "out": a sign-in that ended while the app was closed is cleared up too.
-            return [OUT, [{ type: "remember", workspaceId: "" }, { type: "withdraw" }]];
+            return [{ phase: "out", attempt: attemptOf(state) }, [{ type: "remember", workspaceId: "" }, { type: "withdraw" }]];
         case "loaded": {
             if (state.phase !== "loading" || event.attempt !== state.attempt) return [state, []];
             const saved = event.workspaces.find((w) => w.id === state.saved);
             const only = event.workspaces.length === 1 ? event.workspaces[0] : null;
-            const workspace = saved || only;
+            const workspace = state.saved ? saved : only;
             if (workspace) return enter(state, event.workspaces, workspace);
             return [
                 { phase: "choosing", attempt: state.attempt, workspaces: event.workspaces },
@@ -87,7 +87,7 @@ function step(state, event) {
         }
         case "load_failed":
             if (state.phase !== "loading" || event.attempt !== state.attempt) return [state, []];
-            if (event.reason === "signed_out") return [OUT, EXPIRED];
+            if (event.reason === "signed_out") return [{ phase: "out", attempt: state.attempt }, EXPIRED];
             return [{ phase: "failed", attempt: state.attempt, saved: state.saved, reason: event.reason }, []];
         case "retry": {
             if (state.phase !== "failed") return [state, []];
@@ -106,16 +106,18 @@ function step(state, event) {
             return [Object.assign({}, state, { billing: { phase: "ready", data: event.data } }), []];
         case "billing_failed":
             if (state.phase !== "ready" || event.attempt !== state.attempt) return [state, []];
-            if (event.reason === "signed_out") return [OUT, EXPIRED];
+            if (event.reason === "signed_out") return [{ phase: "out", attempt: state.attempt }, EXPIRED];
             // A failed re-read keeps the figures already on screen.
             if (state.billing.phase === "ready") return [state, []];
             return [Object.assign({}, state, { billing: { phase: "failed" } }), []];
         case "models":
             if (state.phase !== "ready" || event.attempt !== state.attempt) return [state, []];
-            return [
-                Object.assign({}, state, { models: event.models }),
-                [{ type: "offer", workspaceId: state.workspace.id, models: event.models }],
-            ];
+            if (event.reason === "signed_out") return [{ phase: "out", attempt: state.attempt }, EXPIRED];
+            if (!event.models.length) return [Object.assign({}, state, { models: [] }), [{ type: "withdraw" }]];
+            return [state, [{ type: "offer", attempt: state.attempt, workspaceId: state.workspace.id, models: event.models }]];
+        case "offered":
+            if (state.phase !== "ready" || event.attempt !== state.attempt) return [state, []];
+            return [Object.assign({}, state, { models: event.models }), []];
         case "refresh":
             if (state.phase !== "ready") return [state, []];
             return [state, [{ type: "billing", attempt: state.attempt, workspaceId: state.workspace.id }]];

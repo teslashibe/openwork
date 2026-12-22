@@ -129,9 +129,19 @@ function install(ctx, deps) {
     }
 
     function openLink(url) {
+        const root = `${session.origin}/app`;
+        if (url === `${root}/settings/billing`) return openCloud("billing");
+        if (url === `${root}/settings/security`) return openCloud("security");
+        if (url === `${root}/settings`) return openCloud("people");
         if (cloud.opens(session.origin, url)) {
             System.OpenExternal(url);
         }
+    }
+
+    function openCloud(page) {
+        const user = deps.readOnboarding().userId || "";
+        const workspace = state.phase === "ready" ? state.workspace.id : "";
+        System.OpenExternal(`${session.origin}/app/desktop/openwork#cloud=1&user=${encodeURIComponent(user)}&workspace=${encodeURIComponent(workspace)}&page=${page || "home"}`);
     }
 
     // ── The account machine ──────────────────────────────────────────────────────────────────
@@ -160,8 +170,8 @@ function install(ctx, deps) {
 
     async function readModels(effect) {
         const res = await api.models(effect.workspaceId);
-        if (disposed || !res.ok) return;
-        await send({ type: "models", attempt: effect.attempt, models: res.models });
+        if (disposed) return;
+        await send({ type: "models", attempt: effect.attempt, models: res.ok ? res.models : [], reason: res.reason });
     }
 
     function publishPrices(models) {
@@ -184,9 +194,13 @@ function install(ctx, deps) {
         }
         const shared = await session.share(name);
         if (disposed) return;
-        await gateway.offer(Process, session.origin, effect.workspaceId, effect.models, shared ? session.sharedCommand(name) : null);
-        if (disposed) return;
-        publishPrices(effect.models);
+        if (state.phase !== "ready" || state.attempt !== effect.attempt) return;
+        const result = await gateway.offer(Process, session.origin, effect.workspaceId, effect.models, shared ? session.sharedCommand(name) : null);
+        if (disposed || state.phase !== "ready" || state.attempt !== effect.attempt) return;
+        const offered = shared && result.ok ? effect.models : [];
+        if (!offered.length) Toast.Error("S’more models unavailable", result.error || "Check Keychain access and refresh models");
+        publishPrices(offered);
+        await send({ type: "offered", attempt: effect.attempt, models: offered });
     }
 
     async function withdraw() {
@@ -196,7 +210,8 @@ function install(ctx, deps) {
             keep({ shared: "" });
             await session.unshare(name);
         }
-        await gateway.withdraw(Process);
+        const result = await gateway.withdraw(Process);
+        if (result && !result.ok) Toast.Error("Couldn’t remove the S’more provider", result.error);
     }
 
     async function run(effect) {
@@ -222,13 +237,14 @@ function install(ctx, deps) {
         } else if (effect.type === "withdraw") {
             await withdraw();
         } else if (effect.type === "expired") {
-            deps.updateOnboarding({ account: "none", email: "", name: "" });
+            await session.signOut();
+            deps.updateOnboarding({ account: "none", email: "", name: "", userId: "" });
         }
     }
 
     // Someone is signed in on this Mac. A sign-in made just now starts with no workspace
     // chosen and a keychain item of its own; one found at launch goes back to its workspace.
-    async function signedIn(fresh) {
+    async function signedIn(fresh, workspaceId) {
         if (fresh) {
             const name = kept().shared;
             if (name) {
@@ -236,7 +252,7 @@ function install(ctx, deps) {
                 await session.unshare(name);
             }
         }
-        await send({ type: "signed_in", saved: fresh ? "" : kept().workspaceId });
+        await send({ type: "signed_in", saved: fresh ? workspaceId || "" : kept().workspaceId });
     }
 
     function signedOut() {
@@ -246,7 +262,7 @@ function install(ctx, deps) {
     async function signOut() {
         await session.signOut();
         if (disposed) return;
-        deps.updateOnboarding({ account: "none", email: "", name: "" });
+        deps.updateOnboarding({ account: "none", email: "", name: "", userId: "" });
         Toast.Success(env.t("account.signedOut.title"), env.t("account.signedOut.line"));
         await signedOut();
     }
@@ -547,13 +563,14 @@ function install(ctx, deps) {
         signedOut,
         signOut,
         pick,
+        openCloud,
         showScreen,
         workspacePicker: (view, onPicked) =>
             state.phase === "choosing"
                 ? views.workspacePicker(env, state.workspaces, (id) =>
-                    view.Handler(() => {
-                        task.spawn(() => pick(id));
-                        onPicked();
+                    view.Handler(async () => {
+                        await pick(id);
+                        if (state.phase === "ready" && state.workspace.id === id) onPicked();
                     }),
                 )
                 : null,

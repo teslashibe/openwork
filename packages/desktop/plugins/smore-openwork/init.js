@@ -15,6 +15,7 @@ const parts = require("./parts");
 const migration = require("./migration");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
+const browserAuth = require("./browser_auth");
 const squad = require("./squad");
 const accountUi = require("./account_ui");
 
@@ -136,6 +137,7 @@ module.exports = plugin.defineWindow((ctx) => {
     let disposed = false;
     let oauthPollHandle = null;
     let bringTickHandle = null;
+    let browser = { phase: "idle" };
     let autoDialogScheduled = false;
     let authCoolHandle = null;
 
@@ -152,6 +154,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.Disposing.Connect(() => {
         disposed = true;
+        cancelBrowser();
         stopTimers();
         if (authCoolHandle != null) {
             task.cancel(authCoolHandle);
@@ -235,16 +238,22 @@ module.exports = plugin.defineWindow((ctx) => {
             const who = await session.account();
             if (disposed) return;
             const st = readOnboarding();
-            if (who.ok && (st.account !== "in" || st.email !== who.email)) {
-                updateOnboarding({ account: "in", email: who.email, name: who.name || st.name || "" });
-            } else if (!who.ok && who.reason === "signed_out" && st.account === "in") {
-                updateOnboarding({ account: "none", email: "" });
-            }
             // Signed in, or S’more could not be reached and the last launch was signed in: read
             // the workspace. A sign-in that ended while the app was closed is cleared up.
             if (who.ok || (who.reason !== "signed_out" && st.account === "in")) {
                 await smoreAccount.signedIn(false);
+                if (who.ok && smoreAccount.state().phase === "ready") {
+                    updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
+                } else if (smoreAccount.state().phase === "choosing") {
+                    uiState.identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
+                    updateOnboarding({ account: "none", email: "" });
+                    uiState.welcomeAuth = "signin";
+                    uiState.authStep = smoreAccount.state().workspaces.length ? "workspace" : "retry";
+                    if (st.stage !== "welcome") Dialog.Open("signin");
+                    bump();
+                }
             } else if (who.reason === "signed_out" && st.account === "in") {
+                updateOnboarding({ account: "none", email: "", name: "", userId: "" });
                 await smoreAccount.signedOut();
             }
         });
@@ -476,7 +485,7 @@ module.exports = plugin.defineWindow((ctx) => {
     function runTitlebarCloudOrSignIn() {
         const st = readOnboarding();
         if (st.account === "in") {
-            System.OpenExternal("https://app.makesmores.com");
+            smoreAccount.openCloud();
         } else {
             startAuth("signin");
             Dialog.Open("signin");
@@ -534,9 +543,16 @@ module.exports = plugin.defineWindow((ctx) => {
     // S’more sign-in, in the app (`DesktopSignUp.dc.html`, `DesktopSignIn.dc.html`): the email,
     // the emailed code, then the account's second step when it has one. `auth.js` talks to
     // S’more; this only moves between pages and shows what came back.
-    function startAuth(mode) {
+    function cancelBrowser() {
+        if (browser.stop) browser.stop();
+        browser = { phase: "idle" };
+    }
+
+    function startAuth(mode, native) {
+        cancelBrowser();
+        uiState.browserWorkspace = "";
         uiState.welcomeAuth = mode;
-        uiState.authStep = "email";
+        uiState.authStep = native || forcedScreen ? "email" : "browser";
         uiState.authBusy = false;
         uiState.authError = "";
         uiState.authBackup = false;
@@ -544,6 +560,45 @@ module.exports = plugin.defineWindow((ctx) => {
         authSecondEditor.SetText("");
         session.forgetSignIn();
         bump();
+        if (uiState.authStep !== "browser") return;
+        const attempt = { phase: "starting" };
+        browser = attempt;
+        attempt.stop = browserAuth.listen(Process, (event) => {
+            if (disposed || browser !== attempt) return;
+            attempt.phase = event.phase;
+            if (event.phase === "waiting") {
+                const { state, challenge, port } = event.result;
+                attempt.match = state.slice(0, 8);
+                const route = `/app/desktop/openwork?state=${state}&challenge=${challenge}&port=${port}`;
+                const path = mode === "signup" ? `/app/sign-up?return_to=${encodeURIComponent(route)}` : route;
+                System.OpenExternal(session.origin + path);
+            } else if (event.phase === "exchanging") {
+                uiState.authBusy = true;
+                task.spawn(async () => {
+                    const current = () => !disposed && browser === attempt;
+                    const answer = await session.exchange(event.result, current);
+                    if (!current()) return;
+                    if (!answer.ok) {
+                        attempt.phase = "failed";
+                        uiState.authBusy = false;
+                        uiState.authError = "Couldn’t confirm sign-in. Start again or use an email code";
+                        bump();
+                        return;
+                    }
+                    uiState.browserWorkspace = answer.workspaceId;
+                    await authFinish(() => {
+                        if (readOnboarding().stage === "welcome") openSetupAt("bring");
+                        else {
+                            Dialog.Close();
+                            if (readOnboarding().stage === "setup") task.defer(() => Dialog.Open("setup"));
+                        }
+                    });
+                });
+            } else {
+                uiState.authError = "Browser sign-in ended. Try again or use an email code";
+            }
+            bump();
+        });
     }
 
     function tickAuthCool() {
@@ -600,6 +655,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // The sign-in is done: the form goes back to its first page and the caller carries on.
     function authDone(onSignedIn) {
+        cancelBrowser();
         uiState.welcomeAuth = null;
         uiState.authStep = "email";
         uiState.authBusy = false;
@@ -616,19 +672,43 @@ module.exports = plugin.defineWindow((ctx) => {
     async function authFinish(onSignedIn) {
         const who = await session.account();
         if (disposed) return;
-        const email = who.ok ? who.email : uiState.authEmail;
-        const name = who.ok && who.name ? who.name : authNameEditor.Text().trim();
-        updateOnboarding({ account: "in", email, name });
-        await smoreAccount.signedIn(true);
+        if (!who.ok) {
+            if (who.reason === "signed_out") {
+                await smoreAccount.signedOut();
+                updateOnboarding({ account: "none", email: "", name: "" });
+                startAuth("signin");
+            } else {
+                uiState.authStep = "retry";
+            }
+            authFailed(who);
+            return;
+        }
+        uiState.identity = { account: "in", userId: who.id || "", email: who.email, name: who.name || "" };
+        await smoreAccount.signedIn(true, uiState.browserWorkspace);
         if (disposed) return;
         const found = smoreAccount.state();
-        if (found.phase === "choosing" && found.workspaces.length > 1) {
+        if (found.phase === "choosing" && found.workspaces.length) {
             uiState.authStep = "workspace";
             uiState.authBusy = false;
             uiState.authError = "";
             bump();
             return;
         }
+        if (found.phase !== "ready") {
+            uiState.authBusy = false;
+            if (found.phase === "out") {
+                startAuth("signin");
+                uiState.authError = "Your sign-in expired. Sign in again";
+            } else {
+                uiState.authStep = "retry";
+                uiState.authError = found.phase === "choosing"
+                    ? "This account has no workspace. Check your invitation or use another account"
+                    : "Couldn’t load workspaces. Check your connection and try again";
+            }
+            bump();
+            return;
+        }
+        updateOnboarding(uiState.identity);
         authDone(onSignedIn);
     }
 
@@ -698,6 +778,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // "Email" and "Step 1 of 3" over one bar per step, the bars filled up to the current step.
     function renderAuthProgress(mode) {
+        if (uiState.authStep === "browser" || uiState.authStep === "retry") return null;
         // The workspace page is the last step of a sign-in that has one.
         const names =
             uiState.authStep === "workspace"
@@ -770,7 +851,25 @@ module.exports = plugin.defineWindow((ctx) => {
         let fields = null;
         let action = null;
         let links = null;
-        if (step === "email") {
+        if (step === "browser") {
+            fields = ui.text(browser.match ? `Confirm ${browser.match} in your browser to connect this Mac` : "Opening your browser…",
+                { size: 15, lineHeight: 22, wrap: true, color: "text-strong" });
+            action = ui.button({ key: "auth-browser-restart", text: "Start again", variant: "primary", loading: busy,
+                onPress: view.Handler(() => startAuth(mode)) });
+            links = !busy ? authLink("auth-native", "Use an email code on this Mac", view.Handler(() => startAuth(mode, true))) : null;
+        } else if (step === "retry") {
+            action = ui.button({ key: "smore-auth-retry", text: "Retry", variant: "primary", loading: busy,
+                onPress: view.Handler(async () => {
+                    uiState.authBusy = true;
+                    bump();
+                    await authFinish(onSignedIn);
+                }) });
+            links = authLink("smore-retry-other", "Use another account", view.Handler(async () => {
+                await session.signOut();
+                await smoreAccount.signedOut();
+                startAuth("signin");
+            }));
+        } else if (step === "email") {
             fields = ui.col({ w: "full", gap: 20 }, [
                 isSignup ? authField("smore-auth-name", "Your name", authNameEditor, "", { placeholder: "Dana Kim" }) : null,
                 authField("smore-auth-email", "Work email", authEmailEditor, "We’ll email you a six-digit code", {
@@ -789,7 +888,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ),
             ]);
         } else if (step === "code") {
-            fields = authField("smore-auth-code", "Six-digit code", authCodeEditor, "Good for 10 minutes, or use the link in the email", {
+            fields = authField("smore-auth-code", "Six-digit code", authCodeEditor, "Enter the code here within 10 minutes", {
                 mono: true,
                 disabled: busy,
                 onSubmit: verify,
@@ -806,7 +905,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 ),
             ]);
         } else if (step === "workspace") {
-            fields = smoreAccount.workspacePicker(view, () => authDone(onSignedIn));
+            fields = smoreAccount.workspacePicker(view, () => {
+                if (smoreAccount.state().phase !== "ready") return;
+                updateOnboarding(uiState.identity);
+                authDone(onSignedIn);
+            });
         } else if (step === "second") {
             fields = authField(
                 "smore-auth-second",
@@ -918,7 +1021,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             ? campScene(view, { placement: uiState.welcomeAuth === "signup" ? "signup" : "welcome" })
                             : null,
                         // Top wordmark bar + centered welcome card.
-                        ui.col({ w: "full", h: "full", align: "center", raise: true }, [
+                        ui.col({ w: "full", h: "full", align: "center", raise: true, scrollY: Boolean(uiState.welcomeAuth) }, [
                             ui.row({ w: "full", h: 64, px: 24, align: "center", shrink: false }, [
                                 parts.flameWordmark(),
                                 ui.spacer({ grow: 1 }),
@@ -928,6 +1031,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                         text: "Back",
                                         variant: "ghost-muted",
                                         onPress: view.Handler(() => {
+                                            cancelBrowser();
                                             uiState.welcomeAuth = null;
                                             uiState.authError = "";
                                             session.forgetSignIn();
@@ -1053,14 +1157,18 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "signin",
         title: "Sign in to S’more",
         size: "normal",
+        onDismiss() {
+            cancelBrowser();
+            session.forgetSignIn();
+        },
         render(view) {
             const ver = `${changed.Version()}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
             return view.Memo("signin-dialog", ver, () =>
-                ui.col({ w: "full", pad: 20, gap: 16 }, [
+                ui.col({ w: "full", h: "full", scrollY: true, pad: 20, gap: 16 }, [
                     renderAuthProgress(uiState.welcomeAuth || "signin"),
                     renderAuthForm(view, uiState.welcomeAuth || "signin", true, () => {
                         Dialog.Close();
-                        Toast.Success("Signed in to S’more", "S’more cloud is ready");
+                        Toast.Success("Signed in to S’more", "Workspace selected");
                         if (readOnboarding().stage === "setup") {
                             task.defer(() => Dialog.Open("setup"));
                         }
