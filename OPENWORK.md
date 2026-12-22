@@ -10,6 +10,30 @@ New profiles follow the system appearance and open in Sidebar with sessions grou
 
 Home, Search sessions, New session, Automations, Settings and Help are available in both layouts. Use the session header for actions such as mute, copy and export. A command approval defaults to **Allow once**. If the runtime offers a lasting rule, the prompt shows the patterns it covers and puts **Allow always** in the menu.
 
+## Memories on Mac
+
+If you write release notes for one repository, you can save “Start with what changed for users” for that folder. For a preference you want in every project, select **Personal · all folders**.
+
+1. Open **Settings → Memories** or type `/memories`. Choose **New memory** to write a note. To bring one over, choose **Import**, select the source and open a file with **Review**. During setup, select a source with memory files and choose **Review memories**.
+2. Keep just the text you want, up to 1,200 characters. Check the project folder or choose **Personal**. Project recall uses that exact folder. Other folders, including separate worktrees, won't receive it.
+3. Choose **Add memory** to save the note on this Mac. **Use in model requests** starts off. When you turn it on, the local OpenCode server includes the note in requests to the selected model, including requests from connected clients. Restart the local server after saving your first memory if it was already running.
+4. Use **Disable** for one note or **Pause all** to stop recall and sharing. **Edit** lets you change the text, change its scope or remove it. These changes apply to future requests. They leave source files, past messages and any copies a provider received intact.
+
+OpenWork never turns a conversation into a saved memory automatically. **Save archive** is separate from importing notes. If a file changes during review, open it again. Leave passwords, keys and other sensitive information out of your notes.
+
+<details>
+<summary>Storage, import locations and optional MCP access</summary>
+
+The Mac app uses Python 3 for local file operations. It looks for Markdown files under `~/.claude/projects/*/memory/`, `~/.codex/memories/` and `~/.config/opencode/memories/`. Each file opens separately for review. The preview accepts UTF-8 files up to 64 KiB.
+
+On first save, OpenWork adds a read-only context plugin at `plugins/smore-openwork-memory/` inside your OpenCode configuration directory. OpenCode clients using that directory share the same recall settings. The default directory is `~/.config/opencode`. The app respects `OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME`. It stores up to 100 notes in `.openwork-memory.json`, a local, unencrypted file with owner-only permissions. You can enable up to five personal notes and eight per project.
+
+To share a note with an MCP client, enable it and check **Also share with connected MCP tools**. Configure your client to run `python3 -I` with the absolute path to `plugins/smore-openwork-memory/mcp.py` as its next argument. Supply your project's absolute folder as a final argument to include shared notes for that project. Without it, only shared personal notes are available. The `openwork_memories` tool can read those notes. It has no save or delete command.
+
+This integration adapts the context hook from [Open-Memex 0.14.0](https://github.com/stoneskin/open-memex) and uses its preference selection and secret detection. It uses a separate store and omits automatic capture, indexing and model write tools. See the [notice](bundled/openwork-memory/NOTICE) and [Apache 2.0 license](bundled/openwork-memory/LICENSE).
+
+</details>
+
 ## Architecture
 
 OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inter` and `IBM Plex Mono`). S’more’s UI layer ships as one built-in Psychoscript plugin at `packages/desktop/plugins/smore-openwork` (contract `1.22`), backed by small host hooks for app identity (`com.makesmores.openwork`, URL scheme `openwork`, profile directory `smore-openwork`), luminance-aware Flame button contrast, and default theme selection.
@@ -49,7 +73,7 @@ OPENCODE_RUNE_VERSION=0.0.4 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
-bash apps/desktop/scripts/build-app.sh ../../dist/rc7
+bash apps/desktop/scripts/build-app.sh ../../dist/rc9
 ```
 
 ## Signing and packaging a release
@@ -60,7 +84,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist/rc7
 cd packages/desktop
 OPENWORK_CODESIGN_IDENTITY="<name or SHA-1 from: security find-identity -v -p codesigning>" \
 OPENWORK_CODESIGN_TEAM_ID="<team id>" \
-bash apps/desktop/scripts/openwork-package.sh ../../dist/rc7 0.0.4
+bash apps/desktop/scripts/openwork-package.sh ../../dist/rc9 0.0.4
 ```
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.
