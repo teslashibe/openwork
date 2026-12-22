@@ -48,7 +48,7 @@ OPENCODE_RUNE_VERSION=0.0.4 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
-bash apps/desktop/scripts/build-app.sh ../../dist/rc6
+bash apps/desktop/scripts/build-app.sh ../../dist/rc7
 ```
 
 ## Signing and packaging a release
@@ -59,7 +59,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist/rc6
 cd packages/desktop
 OPENWORK_CODESIGN_IDENTITY="<name or SHA-1 from: security find-identity -v -p codesigning>" \
 OPENWORK_CODESIGN_TEAM_ID="<team id>" \
-bash apps/desktop/scripts/openwork-package.sh ../../dist/rc6 0.0.4
+bash apps/desktop/scripts/openwork-package.sh ../../dist/rc7 0.0.4
 ```
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.
@@ -70,6 +70,10 @@ Before a production release, compare the previous and candidate builds on dedica
 cd packages/desktop
 bun run perf/pre-release.ts --base "$BASE" --head "$HEAD_BUILD" --thorough
 ```
+
+### Updating from 0.0.3
+
+Quit OpenWork, open the new Mac disk image and replace S’more OpenWork in Applications. Keep the existing profile. The upstream Mac updater expects `ai.opencode.desktop` and skips OpenWork’s `com.makesmores.openwork` bundle. The [download page](https://makesmores.com/openwork/) lists the current public version.
 
 ## Signing in to S’more
 
@@ -107,7 +111,9 @@ The plugin copies the device token into a second Keychain item for `/usr/bin/sec
 
 The model picker shows each S’more model’s price for a million tokens in credits (`2,270 in, 6,800 out`) through `Models.SetBadges`.
 
-A purchase goes `pick`, `opening`, `waiting`, then `done` or `ended`: `POST /api/billing/model-checkout` answers a Stripe URL that opens in the browser, and the dialog asks `GET /api/billing/model-checkouts/{id}` every 3 seconds until it is `paid` or `ended`. A workspace that already has a plan changes it in the web app, so `409 plan_exists` opens `manage_url`. People, roles, billing and security are changed in the web app too, and their rows only open the browser.
+`POST /api/billing/model-checkout` returns a Stripe URL. OpenWork opens it in the browser and checks `GET /api/billing/model-checkouts/{id}` every three seconds. Only a matching `paid` or `ended` response confirms the outcome. If the purchase is missing or three checks fail in a row, OpenWork pauses. **Check again** checks the same purchase. **Open Billing** opens the workspace in the browser. If your session expires, sign in and check Billing before paying again.
+
+For a workspace that already has a plan, `409 plan_exists` opens `manage_url`. Manage people, roles, billing and security in the web app.
 
 The plugin sees the last failure status (`Session.lastErrorStatus`) without the error body. On a 402 or 403 from `smore`, it checks `GET /api/billing/models` for exhausted credits, a monthly limit or a missing plan. Everyone can choose `Use another model`. Admins can also choose `Buy credits`. The plugin refreshes the balance when a turn ends because the gateway calculates the cost of a streamed answer at the end.
 
@@ -120,7 +126,7 @@ Every onboarding and settings screen can be rendered headlessly in an isolated `
 ```bash
 scratch=$(mktemp -d)
 RUNE_DIRS_ROOT="$scratch" \
-  "dist/rc6/S'more OpenWork.app/Contents/MacOS/OpenWork" \
+  "dist/rc7/S'more OpenWork.app/Contents/MacOS/OpenWork" \
   --openwork-auth-origin http://127.0.0.1:59999 \
   --live --no-local-server \
   --scheme light \
@@ -131,7 +137,7 @@ RUNE_DIRS_ROOT="$scratch" \
 
 Pass the screen name after a space, not with `=`. The welcome screen, the sign-in pages and the set-up dialog need `--live --no-local-server`; `done`, `done-no-account`, the `settings-*` screens and the account’s dialogs and notices run without `--live`. The account’s screens show sample values and reach no server. A plain `--snap` is the first frame, before the trail in the camp scene has drawn; add `--at 6` for a settled frame. `--script FILE.json --realtime` replays taps and typing, which is how the sign-in flow is checked against a local server.
 
-Supported `--openwork-screen` values include `welcome`, `signup`, `signup-code`, `signin`, `signin-code`, `signin-second`, `signin-backup`, `signin-wrong`, `signin-setup`, `bring`, `bringing`, `brought`, `models`, `models-no-account`, `models-more`, `venice`, `connect-anti`, `connect-gpt`, `connect-claude`, `connect-claudeweb`, `connect-ali`, `connect-or`, `connect-ollama`, `connect-ollama-up`, `connect-lm`, `connect-own`, `work`, `folder`, `done`, `done-no-account`, `settings-account`, `settings-account-member`, `settings-account-out`, `signin-workspace`, `workspaces`, `credits`, `plans`, `credits-waiting`, `credits-done`, `plan-done`, `credits-ended`, `no-credits`, `no-credits-member`, `settings-squad`, `settings-providers`, `settings-appearance`, `settings-extensions`, and `settings-about`.
+Supported `--openwork-screen` values include `welcome`, `signup`, `signup-code`, `signin`, `signin-code`, `signin-second`, `signin-backup`, `signin-wrong`, `signin-setup`, `bring`, `bringing`, `brought`, `models`, `models-no-account`, `models-more`, `venice`, `connect-anti`, `connect-gpt`, `connect-claude`, `connect-claudeweb`, `connect-ali`, `connect-or`, `connect-ollama`, `connect-ollama-up`, `connect-lm`, `connect-own`, `work`, `folder`, `done`, `done-no-account`, `settings-account`, `settings-account-member`, `settings-account-out`, `signin-workspace`, `workspaces`, `credits`, `plans`, `credits-waiting`, `credits-unknown`, `credits-done`, `plan-done`, `credits-ended`, `no-credits`, `no-credits-member`, `settings-squad`, `settings-providers`, `settings-appearance`, `settings-extensions`, and `settings-about`.
 
 ## Syncing with upstream OpenCode
 

@@ -7,7 +7,9 @@
 //   { phase: "pick", attempt, kind, choice, error }  the list of packs or plans; `error` is ""
 //                                                     or why the last try failed
 //   { phase: "opening", attempt, kind, choice }      asking S’more for a checkout
-//   { phase: "waiting", attempt, kind, choice,       Stripe is open in the browser
+//   { phase: "waiting", attempt, kind, choice,       Checking the purchase made in Stripe
+//     checkoutId, url, failures }
+//   { phase: "unknown", attempt, kind, choice,       Paused until the buyer checks again
 //     checkoutId, url }
 //   { phase: "done", attempt, kind, choice,          paid; `total` is null until the
 //     credits, total }                                workspace's new figure is read
@@ -25,12 +27,14 @@
 //   { type: "open", url }                            open a link in the browser
 //   { type: "wait", attempt, seconds }               a timer, answered by a "tick" event
 //   { type: "poll", attempt, checkoutId }            GET /api/billing/model-checkouts/{id}
-//   { type: "refresh" }                              re-read the workspace's credits
+//   { type: "refresh", attempt }                     re-read the workspace's credits
+//   { type: "expired" }                              clear the expired device session
 //   { type: "manage", url }                          open the workspace's billing page (`url`
 //                                                     when S’more named it, else "")
 //   { type: "close" }                                close the dialog
 
 const POLL_SECONDS = 3;
+const MAX_FAILURES = 3;
 
 function start() {
     return { phase: "closed", attempt: 0 };
@@ -77,6 +81,7 @@ function step(state, event) {
                     choice: state.choice,
                     checkoutId: event.checkoutId,
                     url: event.url,
+                    failures: 0,
                 },
                 [
                     { type: "open", url: event.url },
@@ -85,6 +90,7 @@ function step(state, event) {
             ];
         case "refused":
             if (state.phase !== "opening" || event.attempt !== state.attempt) return [state, []];
+            if (event.reason === "signed_out") return [closed(state), [{ type: "close" }, { type: "expired" }]];
             // The workspace has a plan already: plans are changed on its billing page.
             if (event.reason === "plan_exists") {
                 return [closed(state), [{ type: "manage", url: event.manageUrl || "" }, { type: "close" }]];
@@ -93,8 +99,9 @@ function step(state, event) {
         case "tick":
             if (state.phase !== "waiting" || event.attempt !== state.attempt) return [state, []];
             return [state, [{ type: "poll", attempt: state.attempt, checkoutId: state.checkoutId }]];
-        case "status":
+        case "status": {
             if (state.phase !== "waiting" || event.attempt !== state.attempt) return [state, []];
+            if (event.reason === "signed_out") return [closed(state), [{ type: "close" }, { type: "expired" }]];
             if (event.status === "paid") {
                 return [
                     {
@@ -105,16 +112,28 @@ function step(state, event) {
                         credits: event.credits,
                         total: null,
                     },
-                    [{ type: "refresh" }],
+                    [{ type: "refresh", attempt: state.attempt }],
                 ];
             }
             if (event.status === "ended") {
                 return [{ phase: "ended", attempt: state.attempt, kind: state.kind, choice: state.choice }, []];
             }
-            // Still open, or S’more did not answer this time: ask again.
-            return [state, [{ type: "wait", attempt: state.attempt, seconds: POLL_SECONDS }]];
+            // An unavailable checkout can still have been paid. Never start a second one here.
+            const failures = event.status === "open" ? 0 : state.failures + 1;
+            if (failures >= MAX_FAILURES || event.reason === "checkout_not_found") {
+                const { attempt, kind, choice, checkoutId, url } = state;
+                return [{ phase: "unknown", attempt, kind, choice, checkoutId, url }, []];
+            }
+            return [Object.assign({}, state, { failures }), [{ type: "wait", attempt: state.attempt, seconds: POLL_SECONDS }]];
+        }
+        case "check":
+            if (state.phase !== "unknown") return [state, []];
+            return [
+                Object.assign({}, state, { phase: "waiting", failures: 0 }),
+                [{ type: "poll", attempt: state.attempt, checkoutId: state.checkoutId }],
+            ];
         case "balance":
-            if (state.phase !== "done") return [state, []];
+            if (state.phase !== "done" || event.attempt !== state.attempt) return [state, []];
             return [Object.assign({}, state, { total: event.total }), []];
         case "reopen":
             if (state.phase !== "waiting") return [state, []];

@@ -33,6 +33,7 @@ const SCREENS = {
     credits: "dialog",
     plans: "dialog",
     "credits-waiting": "dialog",
+    "credits-unknown": "dialog",
     "credits-done": "dialog",
     "plan-done": "dialog",
     "credits-ended": "dialog",
@@ -150,6 +151,9 @@ function install(ctx, deps) {
         const [next, effects] = account.step(state, event);
         // An event that changes nothing redraws nothing.
         if (next !== state) {
+            if (buying.phase !== "closed" && (next.phase !== "ready" || next.attempt !== state.attempt)) {
+                buy({ type: "close" });
+            }
             state = next;
             changed.Fire();
         }
@@ -166,6 +170,7 @@ function install(ctx, deps) {
                 ? { type: "billing", attempt: effect.attempt, data: res.billing }
                 : { type: "billing_failed", attempt: effect.attempt, reason: res.reason },
         );
+        return res.ok && state.phase === "ready" && state.attempt === effect.attempt ? res.billing : null;
     }
 
     async function readModels(effect) {
@@ -275,6 +280,10 @@ function install(ctx, deps) {
 
     function buy(event) {
         const [next, effects] = checkout.step(buying, event);
+        if (next.phase !== "waiting" && waitHandle != null) {
+            task.cancel(waitHandle);
+            waitHandle = null;
+        }
         buying = next;
         changed.Fire();
         for (const effect of effects) {
@@ -291,7 +300,11 @@ function install(ctx, deps) {
         }
         if (screen || disposed || state.phase !== "ready") return;
         const workspaceId = state.workspace.id;
-        if (effect.type === "create") {
+        if (effect.type === "expired") {
+            const attempt = state.attempt;
+            Toast.Error(env.t("buy.expired.title"), env.t("buy.expired.line"));
+            task.spawn(() => send({ type: "billing_failed", attempt, reason: "signed_out" }));
+        } else if (effect.type === "create") {
             task.spawn(async () => {
                 const res = await api.startCheckout(
                     workspaceId,
@@ -322,16 +335,16 @@ function install(ctx, deps) {
             task.spawn(async () => {
                 const res = await api.checkout(workspaceId, effect.checkoutId);
                 if (disposed) return;
-                // A checkout S’more no longer knows has ended; any other miss is asked again.
-                const status = res.ok ? res.status : res.reason === "checkout_not_found" ? "ended" : "open";
-                buy({ type: "status", attempt: effect.attempt, status, credits: res.ok ? res.credits : 0 });
+                buy(res.ok
+                    ? { type: "status", attempt: effect.attempt, status: res.status, credits: res.credits }
+                    : { type: "status", attempt: effect.attempt, reason: res.reason });
             });
         } else if (effect.type === "refresh") {
+            const attempt = state.attempt;
             task.spawn(async () => {
-                await send({ type: "refresh" });
-                const data = billingData();
+                const data = await readBilling({ attempt, workspaceId });
                 if (!disposed && data) {
-                    buy({ type: "balance", total: data.credits });
+                    buy({ type: "balance", attempt: effect.attempt, total: data.credits });
                 }
             });
         } else if (effect.type === "manage") {
@@ -435,6 +448,8 @@ function install(ctx, deps) {
                     select: (id) => view.Handler(() => buy({ type: "select", choice: id })),
                     proceed: view.Handler(() => buy({ type: "continue", current: data.plan ? data.plan.id : "" })),
                     reopen: view.Handler(() => buy({ type: "reopen" })),
+                    check: view.Handler(() => buy({ type: "check" })),
+                    billing: view.Handler(() => openCloud("billing")),
                     again: view.Handler(() => buy({ type: "again" })),
                     close: view.Handler(() => buy({ type: "close" })),
                 }),
@@ -541,8 +556,9 @@ function install(ctx, deps) {
         } else if (kind === "dialog") {
             const plan = name.startsWith("plan");
             buying = { phase: "pick", attempt: 1, kind: plan ? "plan" : "credits", choice: plan ? "" : 1, error: "" };
-            if (name === "credits-waiting") {
-                buying = { phase: "waiting", attempt: 1, kind: "credits", choice: 1, checkoutId: "sample", url: "" };
+            if (name === "credits-waiting" || name === "credits-unknown") {
+                buying = { phase: "unknown", attempt: 1, kind: "credits", choice: 1, checkoutId: "sample", url: "" };
+                if (name === "credits-waiting") buying = checkout.step(buying, { type: "check" })[0];
             } else if (name === "credits-done") {
                 buying = { phase: "done", attempt: 1, kind: "credits", choice: 1, credits: 50000, total: 52000 };
             } else if (name === "plan-done") {
