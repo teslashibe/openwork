@@ -2,13 +2,13 @@
 
 Run AI coding sessions on your Mac and pick them up on your phone
 
-**[Download for Mac](https://makesmores.com/openwork/)** · [Release notes and checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) · [Android preview and iOS project](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
+**[Mac preview 0.0.4-rc.9](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.9)** · [Mac 0.0.3](https://makesmores.com/openwork/) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
 OpenWork is a free, open source Mac app built on [OpenCode](https://github.com/anomalyco/opencode). In the preview, choose **No sign in** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
 
 ![OpenWork showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
 
-*Mac preview 0.0.4 · The screenshots show the [next version](https://github.com/teslashibe/openwork/pull/9) with sample sessions*
+*Mac preview 0.0.4 · Screenshots use sample projects and sessions*
 
 ## From a bug report to a fix
 
@@ -21,7 +21,20 @@ In the 0.0.4 preview, drag related sessions into a folder, or press <kbd>⇧</kb
   <img src="docs/openwork/providers.webp" width="49%" alt="Choosing a model provider during setup in light mode">
 </p>
 
-The current download is [0.0.3](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) for Apple silicon Macs running macOS 13 or later. We signed it with an Apple Development certificate. It hasn’t been notarized, so Gatekeeper may block it.
+## Choose what your assistant remembers
+
+Give one project its own release checklist, or tell all your projects how you like code reviews. In **Settings → Memories**, write a note or review one from Claude Code, Codex or OpenCode. Edit the text, choose a folder or make it personal, then decide whether to include it in model requests. Recall and MCP sharing start off for every new note.
+
+<p align="center">
+  <img src="docs/openwork/memory-files.webp" width="49%" alt="Two sample files from Claude Code, each with its own Review button">
+  <img src="docs/openwork/memory-controls.webp" width="49%" alt="A saved personal preference with Disable, Edit and Pause all controls">
+</p>
+
+You can [pause, edit or remove memories](OPENWORK.md#memories-on-mac) at any time. Saving an archive during setup leaves your memories alone.
+
+## Install on Mac
+
+The [0.0.4-rc.9 preview](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.9) and [0.0.3](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) run on Apple silicon Macs with macOS 13 or later. Both use Apple Development signatures and lack notarization. Gatekeeper may block them. To update, quit OpenWork and replace the app in Applications. Memory and setup tools require Python 3.
 
 ## Built on OpenCode, with love ♥
 
@@ -29,7 +42,7 @@ The team at Anomaly and the OpenCode community built the native desktop app, the
 
 ## Build and contribute
 
-See the [build guide](OPENWORK.md) and [MIT license](LICENSE). For the 0.0.3 build, set `OPENCODE_RUNE_VERSION=0.0.3` and `OPENCODE_CLI_VERSION=2.6.6`. Send pull requests to `openwork` in this fork.
+See the [build guide](OPENWORK.md) and [MIT license](LICENSE). The memory integration uses parts of [Open-Memex](https://github.com/stoneskin/open-memex) under [Apache 2.0](bundled/openwork-memory/LICENSE). To build an older version, check out its tag first. Send pull requests to `openwork` in this fork.
 
 We started with [OpenCode v2.6.6](https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c). To try an upstream update, add `https://github.com/anomalyco/opencode.git` as `upstream`, fetch its tags and merge the chosen release on a new branch. Review the desktop changes and run the checks in `OPENWORK.md`.
 
