@@ -10,7 +10,9 @@ Much love to the OpenCode team at Anomaly and everyone who contributes. They bui
 
 See [OpenWork setup and build instructions](OPENWORK.md) and the [MIT license](LICENSE). Send changes to the `openwork` branch of this fork. We started with [OpenCode v2.6.6](https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c). To try an upstream update, add `https://github.com/anomalyco/opencode.git` as the `upstream` remote, fetch its tags and merge the chosen release on a new branch. Review the desktop changes and run the checks in `OPENWORK.md` before opening a pull request.
 
-The source includes the desktop app and its extensions. Customer workflows, team provisioning and cloud service credentials are separate from the app. The installation links below are for upstream OpenCode.
+The source includes the desktop app and its extensions. The public build leaves out internal workflows and provisioning scripts that shipped with the original Mac download. In this source tree, session sharing requires a dedicated private GitHub repository with an initialized `main` branch. Set `SMORE_SESSIONS_REPO=owner/name` in the app’s environment and sign in using the GitHub CLI. You can set `SMORE_SESSIONS_DIR` to the absolute path of an existing clean checkout. Review sessions before sharing them. Automated redaction can miss sensitive information.
+
+The installation links below are for upstream OpenCode.
 
 ## Upstream OpenCode
 
