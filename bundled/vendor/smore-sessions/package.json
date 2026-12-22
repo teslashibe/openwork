@@ -1,7 +1,7 @@
 {
   "name": "smore-sessions",
   "version": "0.1.0",
-  "description": "Manual session sharing (/share-session, /team-sessions, /pull-session) across separate Macs via teslashibe/opencode-sessions",
+  "description": "Manual OpenCode session sharing through a private repository you choose",
   "type": "module",
   "private": true,
   "exports": {
