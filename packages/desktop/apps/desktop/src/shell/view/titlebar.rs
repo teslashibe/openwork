@@ -121,6 +121,12 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
         }
         return Some(built.build(&crate::palette::kit(p)).window_drag_thresholded());
     }
+    if s.settings_open() {
+        if let Some(items) = crate::plugin_host::titlebar_items(s, p) {
+            bar = bar.trailing(items);
+        }
+        return Some(bar.build(&crate::palette::kit(p)).window_drag_thresholded());
+    }
     if !top {
         // Stationary titlebar toggle swaps immediately (`packages/app/src/shell/titlebar/titlebar.tsx:810`).
         let open = *s.sidebar_open;
@@ -168,6 +174,12 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
             .child(home_button(p, home_open))
             .child(search_button(p))
             .child(automations_button(p, auto_open))
+            .child(nav_button(p, "tabs-settings", t!("sidebar.settings"), &ic::SETTINGS_GEAR, false)
+                .help(t!("sidebar.settings"))
+                .on_press(|s: &mut App, tx: &mut Tx| s.toggle_settings(tx)))
+            .child(nav_button(p, "tabs-help", t!("sidebar.help"), &ic::HELP, false)
+                .help(t!("sidebar.help"))
+                .on_press(|_: &mut App, tx: &mut Tx| { crate::open_in::open_external(tx, "https://opencode.ai/docs/"); }))
     });
     let pinned_bar = super::sidebar::pinned_area::horizontal(s, p);
     let (visible_indices, sections) = crate::shell::navigation::tabs::horizontal_strip_indices(s);
@@ -181,7 +193,7 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
         (w.is_finite() && w >= 0.0 && w < fits).then(|| if w >= STRIP_BUCKET_PT { (w / STRIP_BUCKET_PT).floor() * STRIP_BUCKET_PT } else { 0.0 })
     }).flatten();
     let strip = super::tab_strip::tab_strip_filtered(s, p, STRIP, TabOrientation::Horizontal, viewport, Some(new_button(p)), &visible_indices, sections);
-    let bar = bar.leading(nav);
+    let bar = bar.leading(toggle_button(s, p, false, false)).leading(nav);
     let mut bar = match pinned_bar {
         Some(pins) => bar.leading(pins.no_window_drag()),
         None => bar,

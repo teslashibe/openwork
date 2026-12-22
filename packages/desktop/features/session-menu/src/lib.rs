@@ -259,7 +259,7 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
     let known = here.then(|| host.session(&t.id)).flatten();
     let known_elsewhere = !here && host.checkout_known(&t.server, &t.id);
     let draft = tab.is_some_and(|x| x.is_draft);
-    let read_item = if host.menus().unread_generation == 0 || t.spot == Spot::Header {
+    let read_item = if host.menus().unread_generation == 0 {
         None
     } else if let Some(info) = known {
         let root = host.root_of(&info.id);
@@ -330,6 +330,10 @@ pub fn lines(host: &dyn SessionMenuHost, t: &Target) -> Vec<Line> {
             ]
             .into_iter()
             .chain(host.pin_menu_extra(&t.server, &t.id))
+            .chain(read_item)
+            .chain((!t.id.is_empty()).then(|| mute_line(&t.server, &t.id)))
+            .chain(audio_line(host, &t.server, &t.id))
+            .chain(copy::submenu(host, &t.server, &t.id))
             .chain([
                 item("export", asks(opencode_i18n::t!("common.export")), !exporting(host, &t.server, &t.id)),
                 Line::Sep,

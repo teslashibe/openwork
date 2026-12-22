@@ -504,7 +504,7 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
             resources,
             message,
             input,
-            can_save,
+            save,
             automation,
             ..
         },
@@ -518,8 +518,14 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
         .as_ref()
         .and_then(|job| job.trigger.as_ref())
         .map(|trigger| s.dock_automation_schedule(trigger));
-    let (title, lines, said) =
+    let (title, mut lines, mut said) =
         build_permission_details(&action, who, message, input, resources, automation.as_deref(), schedule);
+    if !save.is_empty() {
+        let scope = format!("{}: {}", t!("rune.permission.savedScope"), save.join("\n"));
+        said.push_str(". ");
+        said.push_str(&scope);
+        lines.push((scope, Detail::Argument));
+    }
     let details = (!lines.is_empty()).then(|| {
         let limit = s.dock_pane_h().map_or(PATTERNS_MAX_H, |h| (h * 0.4).min(PATTERNS_MAX_H));
         let (vp, list) = permission_patterns_list(p, &action, lines, limit);
@@ -548,11 +554,11 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
         }
     };
     let deny = answer("perm-deny", t!("ui.permission.deny"), Variant::Neutral, "reject");
-    let approve = if !can_save {
+    let approve = if save.is_empty() {
         let label = if automation.is_some() { t!("rune.permission.allowAutomation") } else { t!("ui.permission.allowOnce") };
         answer("perm-once", label, Variant::Submit, "once")
     } else {
-        let main = answer("perm-always", t!("ui.permission.allowAlways"), Variant::Submit, "always");
+        let main = answer("perm-once", t!("ui.permission.allowOnce"), Variant::Submit, "once");
         let mut arrow = permission_split_arrow(p, live);
         if live {
             arrow = s.dock_permission_menu(&id, arrow);

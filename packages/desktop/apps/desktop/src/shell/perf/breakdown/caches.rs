@@ -279,12 +279,14 @@ pub(super) fn plugin_editors_and_events_bytes(plugins: &crate::plugin_host::Plug
 fn pending_heap_bytes(p: &opencode_kit::model::Pending) -> usize {
     use opencode_kit::model::Pending;
     match p {
-        Pending::Permission { id, session, action, resources, message, input, .. } => id
+        Pending::Permission { id, session, action, resources, message, input, save, .. } => id
             .capacity()
             .saturating_add(session.capacity())
             .saturating_add(action.capacity())
             .saturating_add(vec_bytes(resources))
             .saturating_add(sat_sum(resources.iter().map(String::capacity)))
+            .saturating_add(std::mem::size_of_val(save.as_ref()))
+            .saturating_add(sat_sum(save.iter().map(String::capacity)))
             .saturating_add(message.capacity())
             .saturating_add(vec_bytes(input))
             .saturating_add(sat_sum(input.iter().map(String::capacity))),

@@ -434,7 +434,7 @@ impl App {
     }
 
     pub fn shows_sidebar(&self) -> bool {
-        shows_sidebar(self)
+        shows_sidebar(self) && !self.settings_open()
     }
 
     pub fn narrow_view(&self) -> &str {

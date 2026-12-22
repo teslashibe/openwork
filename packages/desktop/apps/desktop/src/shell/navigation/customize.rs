@@ -140,6 +140,10 @@ fn build_menu(s: &App) -> Menu {
         .submenu_value("navv:groupBy", t!("navigation.setting.groupBy.title"), eff_group.label(), group_by)
         .submenu("navv:row", t!("rune.navigation.view.row"), row_menu(s))
         .submenu("navv:actions", t!("rune.navigation.view.actions"), actions_menu(s, false))
+        .item(Item::new("navv:team", t!("rune.navigation.view.team")).checked(nav.subagents).keep_open())
+        .separator()
+        .item(Item::new("navv:read", t!("rune.navigation.view.markAll")))
+        .item(Item::new("navv:reset", t!("rune.navigation.view.reset")))
 }
 
 fn handle_pick(s: &mut App, picked: &str, tx: &mut Tx) {
@@ -180,6 +184,20 @@ fn handle_pick(s: &mut App, picked: &str, tx: &mut Tx) {
         return;
     }
     match rest {
+        "team" => s.change_settings(|x| x.new_navigation.subagents = !x.new_navigation.subagents),
+        "reset" => s.change_settings(|x| {
+            let nav = &mut x.new_navigation;
+            nav.group_by = GroupBy::Status;
+            nav.subagents = true;
+            nav.sidebar_sort = SidebarSort::Recent;
+        }),
+        "read" => {
+            let (input, _) = super::cached_view(s);
+            let keys: Vec<_> = input.sessions.iter()
+                .filter(|r| r.status == super::model::Status::Unread && !r.archived)
+                .map(|r| (r.server.clone(), r.id.clone())).collect();
+            crate::view::sidebar::project_head::mark_read(s, &keys);
+        }
         "toggle:time" => s.change_settings(|x| x.new_navigation.show_time = !x.new_navigation.show_time),
         "toggle:project" => s.change_settings(|x| x.new_navigation.show_project = !x.new_navigation.show_project),
         "toggle:server" => s.change_settings(|x| x.new_navigation.show_server = !x.new_navigation.show_server),

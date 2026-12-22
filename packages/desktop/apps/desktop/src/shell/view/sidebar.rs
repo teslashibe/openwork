@@ -415,6 +415,10 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
             col().key("sidebar-list").w_full().grow(1.0).shrink().min_h(0.0).child(list(s, p))
         }))
         .children(selection::bar(s, p))
+        .child(action_row(p, "sidebar-settings", &ic::SETTINGS_GEAR, t!("sidebar.settings"), vec![], false)
+            .on_press(|s: &mut App, tx: &mut Tx| s.toggle_settings(tx)))
+        .child(action_row(p, "sidebar-help", &ic::HELP, t!("sidebar.help"), vec![], false)
+            .on_press(|_: &mut App, tx: &mut Tx| { crate::open_in::open_external(tx, "https://opencode.ai/docs/"); }))
         .children({
             let footers = crate::plugin_host::sidebar_footer_slots(s, p);
             (!footers.is_empty()).then(|| {
@@ -469,7 +473,7 @@ fn actions(p: &Pal, home: bool, automations_open: bool) -> Vec<El> {
     let automations = action_row(p, "vertical-tabs-automations", &crate::automations::CLOCK, t!("automations.title"), vec![], automations_open)
         .matched(super::titlebar::NAV_AUTOMATIONS).matched_crop().motion(GLIDE)
         .on_press(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx));
-    vec![new, home, search, automations]
+    vec![home, search, new, automations]
 }
 
 /// The sidebar's list: shares `App::nav_surface` with `App::nav_order` so rendered order and
