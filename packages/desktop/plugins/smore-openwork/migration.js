@@ -10,9 +10,10 @@ scratch = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUN
 home = os.path.realpath(scratch or os.path.expanduser("~"))
 oc_cfg_dir = os.path.join(home, ".config", "opencode") if scratch else os.environ.get("OPENCODE_CONFIG_DIR") or os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home,".config"), "opencode")
 
-def names_only():
+def names_only(sources):
     result = {}
-    for label, p in (("claude", Path(home)/".claude.json"), ("claude-settings", Path(home)/".claude"/"settings.json"), ("opencode", Path(oc_cfg_dir)/"opencode.json"), ("opencode-jsonc", Path(oc_cfg_dir)/"opencode.jsonc")):
+    for source, label, p in (("cc", "claude", Path(home)/".claude.json"), ("cc", "claude-settings", Path(home)/".claude"/"settings.json"), ("oc", "opencode", Path(oc_cfg_dir)/"opencode.json"), ("oc", "opencode-jsonc", Path(oc_cfg_dir)/"opencode.jsonc")):
+        if source not in sources: continue
         if p.resolve() != p.absolute() or not p.is_file(): continue
         try:
             d, _ = parse(p.read_text(encoding="utf8"))
@@ -22,7 +23,7 @@ def names_only():
         except (ValueError, OSError, AttributeError):
             continue
     codex = Path(home)/".codex"/"config.toml"
-    if codex.is_file() and codex.resolve()==codex.absolute():
+    if "cx" in sources and codex.is_file() and codex.resolve()==codex.absolute():
         result["codex"] = sorted(set(re.findall(r"(?m)^\\s*\\[mcp_servers\\.([A-Za-z0-9_-]{1,64})\\]", codex.read_text(encoding="utf8"))))
     return result
 
@@ -37,7 +38,7 @@ def transcripts(folder):
 `;
 
 const PY_SCAN = SOURCES + `
-names = names_only()
+names = names_only({"cc", "cx", "oc"})
 
 def count_dirs(base):
     if not os.path.isdir(base):
@@ -118,6 +119,11 @@ import shutil, tempfile
 
 os.umask(0o077)
 kinds = json.loads(sys.argv[1])
+sources = json.loads(sys.argv[2])
+if not isinstance(sources, list) or not sources or not set(sources) <= {"cc", "cx", "oc"}:
+    raise ValueError("Select a source")
+if not any(kinds.get(k) is True for k in ("ins", "skills", "tools", "sess")):
+    raise ValueError("Select a category")
 base = os.environ.get("SMORE_OPENWORK_IMPORT_DEST") or os.path.join(home, ".config", "smore-openwork", "imported")
 if os.path.realpath(base) != os.path.abspath(base): raise ValueError("Unexpected archive path")
 os.makedirs(base, exist_ok=True)
@@ -147,43 +153,45 @@ def copy_skill_dirs(src_skills, namespace):
         copy_file_ro(source, Path(dest_root)/"skills"/namespace/source.parent.name/"SKILL.md")
 
 # 1. Instructions / Settings
-if kinds.get("ins"):
+if kinds.get("ins") is True and "cc" in sources:
     copy_file_ro(os.path.join(home, ".claude", "CLAUDE.md"), os.path.join(dest_root, "instructions", "claude-CLAUDE.md"))
+if kinds.get("ins") is True and "cx" in sources:
     copy_file_ro(os.path.join(home, ".codex", "AGENTS.md"), os.path.join(dest_root, "instructions", "codex-AGENTS.md"))
     copy_file_ro(os.path.join(home, ".codex", "instructions.md"), os.path.join(dest_root, "instructions", "codex-instructions.md"))
+if kinds.get("ins") is True and "oc" in sources:
     copy_file_ro(os.path.join(oc_cfg_dir, "AGENTS.md"), os.path.join(dest_root, "instructions", "opencode-AGENTS.md"))
 
 # 2. Skills
-if kinds.get("skills"):
-    copy_skill_dirs(os.path.join(home, ".claude", "skills"), "claude")
-    copy_skill_dirs(os.path.join(home, ".codex", "skills"), "codex")
-    copy_skill_dirs(os.path.join(oc_cfg_dir, "skills"), "opencode")
+if kinds.get("skills") is True:
+    if "cc" in sources: copy_skill_dirs(os.path.join(home, ".claude", "skills"), "claude")
+    if "cx" in sources: copy_skill_dirs(os.path.join(home, ".codex", "skills"), "codex")
+    if "oc" in sources: copy_skill_dirs(os.path.join(oc_cfg_dir, "skills"), "opencode")
 
 # 3. Connected MCP tools (sanitized manifest copy, never mutating originals)
-if kinds.get("tools"):
-    mcp_summary = names_only()
+if kinds.get("tools") is True:
+    mcp_summary = names_only(sources)
     os.makedirs(os.path.join(dest_root, "tools"), exist_ok=True)
     with open(os.path.join(dest_root, "tools", "connected-mcps.json"), "w", encoding="utf-8") as f:
         json.dump(mcp_summary, f, indent=2)
     copied += sum(map(len, mcp_summary.values()))
 
 # 4. Past sessions index + transcripts (bounded read-only snapshot)
-if kinds.get("sess"):
+if kinds.get("sess") is True:
     sess_dir = os.path.join(dest_root, "sessions")
     os.makedirs(sess_dir, exist_ok=True)
-    cc_files = sorted(glob.glob(os.path.join(home, ".claude", "projects", "*", "*.jsonl")))
+    cc_files = sorted(glob.glob(os.path.join(home, ".claude", "projects", "*", "*.jsonl"))) if "cc" in sources else []
     for idx, fp in enumerate(cc_files[:200]):
         proj = os.path.basename(os.path.dirname(fp))
         copy_file_ro(fp, os.path.join(sess_dir, "claude", proj, os.path.basename(fp)))
     if len(cc_files) > 200:
         skipped += (len(cc_files) - 200)
-    cx_files = transcripts(os.path.join(home, ".codex", "sessions"))
+    cx_files = transcripts(os.path.join(home, ".codex", "sessions")) if "cx" in sources else []
     for fp in cx_files[:200]:
         copy_file_ro(fp, os.path.join(sess_dir, "codex", os.path.relpath(fp, os.path.join(home,".codex","sessions"))))
     if len(cx_files) > 200:
         skipped += (len(cx_files) - 200)
     oc_db = os.path.join(home, ".local", "share", "opencode", "opencode.db")
-    if os.path.isfile(oc_db) and os.path.realpath(oc_db)==os.path.abspath(oc_db):
+    if "oc" in sources and os.path.isfile(oc_db) and os.path.realpath(oc_db)==os.path.abspath(oc_db):
         try:
             con = sqlite3.connect("file:" + oc_db + "?mode=ro", uri=True)
             cur = con.cursor()
@@ -299,14 +307,14 @@ async function scanMacToolsAsync(Process) {
     return { tools: [], error: true, claudeAuth: { found: false, email: "" } };
 }
 
-async function importMacToolsAsync(Process, kinds) {
-    if (!Process || typeof Process.RunAsync !== "function") {
+async function importMacToolsAsync(Process, kinds, sources) {
+    if (!Array.isArray(sources) || !sources.length || !Process || typeof Process.RunAsync !== "function") {
         return { ok: false, copied: 0, failed: 1 };
     }
     try {
         const out = await Process.RunAsync({
             program: "python3",
-            args: ["-I", "-c", PY_IMPORT, JSON.stringify(kinds)],
+            args: ["-I", "-c", PY_IMPORT, JSON.stringify(kinds), JSON.stringify(sources)],
             timeout: 120,
         });
         if (out && (out.ok || out.code === 0 || out.exitCode === 0) && out.stdout) {

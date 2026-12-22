@@ -111,7 +111,8 @@ module.exports = plugin.defineWindow((ctx) => {
         step: "bring", // "bring" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
         prov: "anti",
         moreOpen: false,
-        kinds: { ins: true, skills: true, tools: true, sess: true },
+        kinds: { ins: true, skills: true, tools: true, sess: false },
+        sources: {},
         scanned: false,
         tools: [],
         scan: "pending",
@@ -204,6 +205,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const scanRes = await migration.scanMacToolsAsync(Process);
             if (disposed) return;
             uiState.tools = scanRes.tools;
+            uiState.sources = {};
             uiState.scan = scanRes.error ? "failed" : "done";
             uiState.claudeAuth = scanRes.claudeAuth;
             bump();
@@ -435,6 +437,10 @@ module.exports = plugin.defineWindow((ctx) => {
             } else {
                 uiState.step = clean;
             }
+            if (clean === "bringing" || clean === "brought") {
+                uiState.sources = { cc: true, cx: true, oc: true };
+                uiState.kinds.sess = true;
+            }
             if (clean === "bringing") {
                 uiState.bringTotal = 166;
                 uiState.bringDone = 118;
@@ -447,6 +453,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function openSetupAt(stepName) {
         ensureScanned();
+        uiState.sources = {};
         uiState.step = stepName || "bring";
         uiState.connectError = "";
         updateOnboarding({ stage: "setup" });
@@ -533,14 +540,16 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // Only the copy process knows which files made it into this archive.
+    function selectedTools() {
+        return uiState.tools.filter((tool) => uiState.sources[tool.id] === true);
+    }
+
+    // Snapshot the selections before starting the copy.
     function runBringOver() {
-        const total = migration.countSelectedItems(uiState.tools, uiState.kinds);
-        if (total <= 0) {
-            uiState.step = "models";
-            bump();
-            return;
-        }
+        const tools = selectedTools();
+        const kinds = { ...uiState.kinds };
+        const total = migration.countSelectedItems(tools, kinds);
+        if (!total || uiState.step !== "bring" || uiState.scan !== "done") return;
         stopTimers();
         uiState.step = "bringing";
         uiState.bringTotal = total;
@@ -548,7 +557,7 @@ module.exports = plugin.defineWindow((ctx) => {
         bump();
 
         task.spawn(async () => {
-            const result = await migration.importMacToolsAsync(Process, uiState.kinds);
+            const result = await migration.importMacToolsAsync(Process, kinds, tools.map((tool) => tool.id));
             if (disposed || uiState.step !== "bringing") return;
             uiState.archive = result;
             uiState.bringDone = result.copied;
@@ -1357,7 +1366,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 // S’more's models are there once a workspace is chosen, not at sign-in alone.
                 const smoreReady = hasSmore && smoreAccount.models().length > 0;
                 const anyModelReady = smoreReady || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key] && (forcedScreen || (st.discovered && st.discovered[a.key] && st.discovered[a.key].length))));
-                const totalItems = migration.countSelectedItems(uiState.tools, uiState.kinds);
+                const selected = selectedTools();
+                const totalItems = migration.countSelectedItems(selected, uiState.kinds);
 
                 // Compute header (`title`, `description`, `stepNumber`).
                 let headerTitle = "Bring your set-up over";
@@ -1411,11 +1421,20 @@ module.exports = plugin.defineWindow((ctx) => {
                 // ── STEP 1A: Bring your set-up over (`DesktopBring.dc.html`) ──────────────
                 if (step === "bring") {
                     const toolRows = uiState.tools.map((t) =>
-                        parts.listRow({
+                        ui.checkbox({
                             key: `found-${t.id}`,
-                            leading: parts.letterTile(t.init, false),
-                            title: t.name,
+                            text: t.name,
+                            w: "full",
+                            minH: 56,
+                            px: 16,
+                            py: 10,
+                            surface: "layer-1",
                             description: migration.formatToolLine(t, null),
+                            checked: uiState.sources[t.id] === true,
+                            onChange: view.Handler((ev) => {
+                                uiState.sources[t.id] = Boolean(ev && ev.checked);
+                                bump();
+                            }),
                         }),
                     );
                     const kindDefs = [
@@ -1425,7 +1444,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ["sess", "Past sessions"],
                     ];
                     bodyNodes = [
-                        parts.section("Found on this Mac", [
+                        parts.section("Choose sources", [
                             toolRows.length ? parts.listCard("found-tools-list", toolRows) :
                                 ui.text(headerLine, { size: 13, color: "text-weak", wrap: true }),
                         ]),
@@ -1442,14 +1461,17 @@ module.exports = plugin.defineWindow((ctx) => {
                                 }),
                             )),
                         ]),
-                        ui.text("Save a local archive for review. Instructions, skill guides and transcripts may contain private text. Only tool names are saved. Nothing runs automatically", { size: 13, color: "text-weak", wrap: true }),
+                        ui.text("Only selected sources go into the local archive. Files may contain private text. Nothing runs automatically", { size: 13, color: "text-weak", wrap: true }),
                     ];
+                    if (selected.length && !totalItems) headerLine = "Choose a category available in the selected sources";
+                    if (totalItems) headerLine = `${totalItems} ${totalItems === 1 ? "item" : "items"} selected`;
                     footerLeft = [
                         ui.button({
                             key: "bring-start-fresh",
                             text: "Start fresh",
                             variant: "ghost",
                             onPress: view.Handler(() => {
+                                uiState.sources = {};
                                 uiState.step = "models";
                                 bump();
                             }),
@@ -1499,7 +1521,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
                 // ── STEP 1C: Your set-up is here (`DesktopBrought.dc.html`) ───────────────
                 else if (step === "brought") {
-                    const copiedRows = uiState.tools
+                    const copiedRows = selected
                         .map((t) => {
                             const line = migration.formatToolLine(t, uiState.kinds);
                             if (!line) return null;
