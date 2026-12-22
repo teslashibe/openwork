@@ -284,7 +284,7 @@ pub(crate) fn list(s: &App, p: &Pal, lead: Option<El>) -> El {
                     flush_rows(&mut rows_out, &mut row_run);
                     rows = Some(rows_out);
                 }
-                let rail = grouped.then_some(p.border_muted);
+                let rail = (!tabs.is_empty()).then_some(p.border_muted);
                 let mut block = section_block(s, &section.id, above, Some(header), rows, created, REACH, rail);
                 // Vertical spacing matches `model::measure` so overlay drag stays locked.
                 if after > 0.0 {

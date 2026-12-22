@@ -135,10 +135,12 @@ pub(crate) fn overlay(s: &App, cx: &mut Cx<App>) -> Vec<El> {
                         }
                         let Some(tab) = s.tabs.get(tab_idx) else { continue };
                         let card = super::row::preview_tab(s, p, tab, &nav_order, show_hints, false, None, bare(&shown, u, None));
+                        let indent = if pos.grouped || st.doc.section_of(u).is_some() { section_head::GROUP_INDENT } else { 0.0 };
                         let wrap = with_prefixed_key("sec-preview-tab-", u, |k| el().key(k))
                             .absolute(x, 0.0)
                             .unmirrored()
                             .w(items_w)
+                            .pl(indent)
                             .h(pos.pill[1] - pos.pill[0])
                             .opacity(1.0)
                             .opacity_motion(Spring::NONE)
@@ -223,7 +225,7 @@ fn section_card(
                     .child(super::row::preview_tab(s, p, tab, nav_order, show_hints, false, None, grouped)),
             )
         });
-        block = block.child(col().key("rows").w_full().pt(super::REACH).children(rows));
+        block = block.child(col().key("rows").w_full().pt(super::REACH).pl(section_head::GROUP_INDENT).children(rows));
     }
     if lifted {
         block = block.elevate(p.floating);

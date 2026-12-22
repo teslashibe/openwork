@@ -295,17 +295,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
 
     let draft_rows = build_draft_rows(&input.drafts);
 
-    let mut body_sessions: Vec<usize> = Vec::with_capacity(placed.len());
-    let mut shelf_list: Vec<usize> = Vec::new();
-    for &idx in &placed {
-        if settings.running_tray() && status_of(idx, &input.sessions[idx]) == Status::Working {
-            shelf_list.push(idx);
-        } else {
-            body_sessions.push(idx);
-        }
-    }
-    let shelf_entries = build_entries(shelf_list, &cmp_started);
-
+    let mut body_sessions = placed;
     let mut specs = vec![
         Spec { id: "drafts".into(), kind: SectionKind::Drafts, heading: None, entries: SpecEntries::Drafts(draft_rows) },
         Spec::sessions("pinned", SectionKind::Pinned, None, pinned_entries),
@@ -329,6 +319,19 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
             specs.push(Spec::sessions(crate::tabs::sections::sessions::list_id(&u.id), SectionKind::User, Some(heading), build_entries(list, &cmp_recent)));
         }
     }
+
+    // A session explicitly filed by the user stays in that folder while running.
+    let mut shelf_list = Vec::new();
+    if settings.running_tray() {
+        body_sessions.retain(|&idx| {
+            if status_of(idx, &input.sessions[idx]) == Status::Working {
+                shelf_list.push(idx);
+                return false;
+            }
+            true
+        });
+    }
+    let shelf_entries = build_entries(shelf_list, &cmp_started);
 
     match settings.group_by.effective(input.servers.len()) {
         GroupBy::None => specs.push(Spec::sessions(
@@ -485,7 +488,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
         .into_iter()
         .filter_map(|item| {
             let empty = item.entries.is_empty();
-            if empty && !matches!(item.heading, Some(SectionHeading::Project { shelf: Some(_), .. })) {
+            if empty && !matches!(item.heading, Some(SectionHeading::User { .. } | SectionHeading::Project { shelf: Some(_), .. })) {
                 return None;
             }
             let mut sec = finish(item, input, &requests, &status_of, &make_session_row);
@@ -506,7 +509,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
             order.push(r.uid().to_owned());
         }
     }
-    let empty = base_count == 0 && input.drafts.is_empty();
+    let empty = base_count == 0 && input.drafts.is_empty() && input.user_sections.is_empty();
     let shelf_idx = (!empty).then(|| sections.iter().position(|sec| sec.kind == SectionKind::Working)).flatten();
     let (lines_inline, lines_shelf) = if empty {
         let empty_lines: Rc<[NavLine]> = Rc::from([]);

@@ -359,20 +359,21 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         let settings_open = s.settings_open();
         let route = rune::Tracked::untracked(&s.route);
         let automations_open = *route == Route::Automations && !settings_open;
+        let folders = crate::tabs::sections::on(s);
         let home = *route == Route::Home && *rune::Tracked::untracked(&s.gestures.home_open) && !settings_open;
         let actions_inputs = (
             (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
             opencode_i18n::locale().id(),
             session_view::scroller::device_scale().to_bits(),
             crate::keymap::overrides::version(),
-            (home, automations_open, settings_open),
+            (home, automations_open, settings_open, folders),
         );
         rune::region_with("sidebar-actions", actions_inputs, || {
             col()
                 .key("sidebar-actions")
                 .w_full()
                 .gap(3.0)
-                .children(actions(p, home, automations_open))
+                .children(actions(p, home, automations_open, folders))
         })
     });
     let header_slots = crate::plugin_host::sidebar_header_slots(s, p);
@@ -452,7 +453,7 @@ fn native_header(s: &App, p: &Pal, lights_end: f32, header_slots: Vec<El>) -> El
     rune::region_with("sidebar-header", inputs, || build_row(None))
 }
 
-fn actions(p: &Pal, home: bool, automations_open: bool) -> Vec<El> {
+fn actions(p: &Pal, home: bool, automations_open: bool, folders: bool) -> Vec<El> {
     let new = action_row(p, "new", &ic::EDIT, t!("command.session.new"), crate::keymap::Bind::TabNew.keycaps(), false)
         .matched(super::titlebar::NAV_NEW).matched_crop().motion(GLIDE)
         .preserve_focus_on_press(true)
@@ -473,7 +474,12 @@ fn actions(p: &Pal, home: bool, automations_open: bool) -> Vec<El> {
     let automations = action_row(p, "vertical-tabs-automations", &crate::automations::CLOCK, t!("automations.title"), vec![], automations_open)
         .matched(super::titlebar::NAV_AUTOMATIONS).matched_crop().motion(GLIDE)
         .on_press(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx));
-    vec![home, search, new, automations]
+    let mut actions = vec![home, search, new, automations];
+    if folders {
+        actions.push(action_row(p, "nav-new-folder", &ic::FOLDER_ADD_LEFT, t!("rune.sections.new"), vec![], false)
+            .on_press(crate::tabs::sections::sessions::new_folder));
+    }
+    actions
 }
 
 /// The sidebar's list: shares `App::nav_surface` with `App::nav_order` so rendered order and

@@ -282,6 +282,7 @@ pub fn view(s: &App, p: &Pal) -> El {
         let home = action_btn(p, "nav-home", &crate::view::sidebar::pinned_area::SESSIONS_STACK, t!("home.title"), home_active);
         let search = action_btn(p, "nav-search", &ic::MAGNIFYING_GLASS, t!("command.session.search"), false);
         let automations = action_btn(p, "nav-automations", &crate::automations::CLOCK, t!("automations.title"), auto_active);
+        let folder = action_btn(p, "nav-new-folder", &ic::FOLDER_ADD_LEFT, t!("rune.sections.new"), false);
         col()
             .w_full()
             .gap(3.0)
@@ -291,6 +292,7 @@ pub fn view(s: &App, p: &Pal) -> El {
             .child(search.on_press(App::open_session_search))
             .child(new_btn.on_press(|s: &mut App, tx: &mut Tx| s.new_session(tx)))
             .child(automations.on_press(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx)))
+            .child(folder.on_press(crate::tabs::sections::sessions::new_folder))
     });
 
     let shelf_idx = settings.running_tray().then_some(list_view.shelf_idx).flatten();
@@ -553,11 +555,12 @@ pub fn view(s: &App, p: &Pal) -> El {
                 rows.push(crate::view::sidebar::sections::band_spacer(format!("nav-gap-{}-{from}", section.id), run));
             }
             let rows = (!rows.is_empty()).then_some(rows);
-            let rail = matches!(section.heading, Some(SectionHeading::Project { .. } | SectionHeading::Server { .. }))
+            let rail = matches!(section.heading, Some(SectionHeading::Project { .. } | SectionHeading::Server { .. } | SectionHeading::User { .. }))
                 .then_some(p.border_muted);
             let block = crate::view::sidebar::sections::section_block(s, &section.id, above, header, rows, false, 0.0, rail);
-            blocks = blocks.child(match section.heading {
+            blocks = blocks.child(match &section.heading {
                 Some(SectionHeading::Project { .. }) => group_drag::block(block, &section.id, groups_drag),
+                Some(SectionHeading::User { id, .. }) => super::folder_drag::target(s, p, block, id),
                 _ => block,
             });
         }
@@ -567,7 +570,8 @@ pub fn view(s: &App, p: &Pal) -> El {
     // The clip reaches into the sidebar's start padding, as side tabs' sections' does. No scroll
     // anchoring, as side tabs have none: holding the top row in place scrolled at once under a
     // row leaving above it, cancelling its glide.
-    let viewport = col().grow(1.0).shrink().min_h(0.0).ml(-GUTTER);
+    // Keep the name field's outline clear of Settings when creating a folder below the fold.
+    let viewport = col().grow(1.0).shrink().min_h(0.0).ml(-GUTTER).scroll_margin(8.0);
     let scroller = opencode_ui::scroller::scroller(SCROLL_KEY).hidden(viewport, col().key(GUTTER_KEY).w_full().pl(GUTTER).child(body));
 
     let shelf = shelf_idx.map(|idx| {

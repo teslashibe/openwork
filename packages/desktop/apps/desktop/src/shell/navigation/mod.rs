@@ -5,6 +5,7 @@
 pub mod archive;
 pub mod customize;
 pub mod drafts;
+mod folder_drag;
 pub mod hide;
 pub mod layout_editor;
 pub mod list;
@@ -437,6 +438,7 @@ impl Feature<App> for NewNavigationFeature {
 
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&NEW_NAV);
+        builder.register_slot(&folder_drag::TARGET);
         builder.register_slot(&pin_drag::PIN_DRAG);
         builder.register_slot(&pin_drag::PIN_LIVE);
         list::group_drag::register(builder);
@@ -789,10 +791,7 @@ pub fn cached_view(s: &App) -> (Rc<view_model::ViewInput>, Rc<view_model::ListVi
     let prev = nav_state.view_cache.borrow().as_ref().map(|prev| Rc::clone(&prev.list));
     let list = Rc::new(view_model::project(&input, nav_settings, prev.as_deref(), pin_drag::dropped(s)));
     *nav_state.view_cache.borrow_mut() = Some(NavCached {
-        stamp,
-        sessions_structural,
-        settings: nav_settings.clone(),
-        route: next_route,
+        stamp, sessions_structural, settings: nav_settings.clone(), route: next_route,
         input: Rc::clone(&input),
         list: Rc::clone(&list),
     });

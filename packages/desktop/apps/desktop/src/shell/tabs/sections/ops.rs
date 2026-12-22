@@ -42,11 +42,23 @@ fn grouped(s: &App, mut items: Vec<Item>) -> Vec<Item> {
 }
 
 pub fn naming_step(s: &mut App, event: naming::Event<'_>, tx: &mut Tx) {
+    let cancel = matches!(event, naming::Event::Cancel);
     match state_mut(s).naming.step(event) {
         naming::Effect::None => {}
         naming::Effect::Focus => tx.focus(FIELD, false),
         naming::Effect::Save { section, name, created } => {
             tx.animated();
+            // Escape on an empty new folder cancels creation. A folder made
+            // from existing sessions keeps those sessions and its default name.
+            if created && state(s).doc.get(&section).is_some_and(|sec| sec.members.is_empty()) {
+                if cancel {
+                    update(s, |d| d.sections.retain(|sec| sec.id != section));
+                    return;
+                }
+                let mut before = capture_snapshot(s, true, None);
+                before.doc.sections.retain(|sec| sec.id != section);
+                state_mut(s).history.push(before);
+            }
             let next = state(s).doc.unique_name(name.trim(), &section);
             let changed = state(s).doc.get(&section).is_some_and(|sec| sec.name != next);
             if changed && !created {
@@ -70,7 +82,7 @@ fn shared_name(s: &App, uids: &[String]) -> Option<String> {
     naming::suggest(&titles.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
-fn capture_snapshot(s: &App, created: bool, toast: Option<u64>) -> UndoSnapshot<Doc> {
+pub(super) fn capture_snapshot(s: &App, created: bool, toast: Option<u64>) -> UndoSnapshot<Doc> {
     UndoSnapshot {
         doc: state(s).doc.clone(),
         order: s.tabs.iter().map(Tab::uid).collect(),
@@ -81,7 +93,7 @@ fn capture_snapshot(s: &App, created: bool, toast: Option<u64>) -> UndoSnapshot<
 }
 
 /// A new section of `uids` in place where the first of them stands, its name field open on the
-/// name their titles share, or empty (an empty ⏎ keeps "New section").
+/// name their titles share, or empty (an empty ⏎ keeps "New folder").
 pub fn create(s: &mut App, uids: &[String], tx: &mut Tx) {
     let uids = in_list_order(s, uids);
     if uids.is_empty() {
@@ -108,7 +120,7 @@ pub fn start_rename(s: &mut App, id: &str, tx: &mut Tx) {
 /// `uids` to the end of section `id`.
 pub fn move_to(s: &mut App, uids: &[String], id: &str) {
     let uids = in_list_order(s, uids);
-    rearrange_undoable(s, false, |items| model::land(items, &uids, &Drop::Into { id: id.to_owned(), prepend: false }));
+    land(s, &uids, &Drop::Into { id: id.to_owned(), prepend: false });
     clear_selection(s);
 }
 
@@ -190,7 +202,11 @@ pub fn remove_section(s: &mut App, id: &str, tx: &mut Tx) {
     let mut snap = capture_snapshot(s, false, None);
     tx.animated();
     naming_step(s, naming::Event::Gone(id), tx);
-    rearrange_dropping(s, Some(id), |items| model::dissolve(items, id));
+    if super::in_recent(s) {
+        update(s, |d| d.sections.retain(|sec| sec.id != id));
+    } else {
+        rearrange_dropping(s, Some(id), |items| model::dissolve(items, id));
+    }
     snap.toast = crate::undo::offer_tracked(s, t!("rune.sections.removed"), crate::undo::Undoable::Sections(Box::new(before)));
     state_mut(s).history.push(snap);
 }
@@ -420,7 +436,9 @@ pub fn put_back(s: &mut App, mut doc: Doc, toast: u64) {
     let open = super::unpinned_uids(s);
     doc.retain_open(&open);
     update(s, |d| *d = doc);
-    rearrange(s, |_| {});
+    if super::on(s) {
+        rearrange(s, |_| {});
+    }
     sync_seen(s);
 }
 
@@ -428,6 +446,10 @@ fn resolve_undo_target(s: &App, snap: &UndoSnapshot<Doc>) -> Option<(Doc, Vec<St
     let mut unpinned = super::unpinned_uids(s);
     let mut doc = snap.doc.clone();
     doc.retain_open(&unpinned);
+    // Recent can file sessions without an open tab. Its edits don't change tab order.
+    if super::in_recent(s) {
+        return (doc != state(s).doc).then(|| (doc, s.tabs.iter().map(Tab::uid).collect()));
+    }
     let rank: std::collections::HashMap<&str, usize> =
         snap.order.iter().enumerate().map(|(i, u)| (u.as_str(), i)).collect();
     unpinned.sort_by_key(|u| rank.get(u.as_str()).copied().unwrap_or(usize::MAX));
@@ -446,7 +468,7 @@ fn resolve_undo_target(s: &App, snap: &UndoSnapshot<Doc>) -> Option<(Doc, Vec<St
 
 /// Clock timestamp of the newest non-noop undoable (or redoable) section edit while active.
 pub fn undo_at(s: &App, redo: bool) -> Option<f64> {
-    if !super::on(s) {
+    if !super::on(s) && !super::in_recent(s) {
         return None;
     }
     state(s)
@@ -460,7 +482,7 @@ pub fn undo_at(s: &App, redo: bool) -> Option<f64> {
 
 /// Runs ⌘Z (`redo = false`) or ⇧⌘Z (`redo = true`) on the sidebar section undo stack.
 pub fn run_undo(s: &mut App, redo: bool, tx: &mut Tx) -> bool {
-    if !super::on(s) {
+    if !super::on(s) && !super::in_recent(s) {
         return false;
     }
     let current = capture_snapshot(s, false, None);
@@ -759,7 +781,16 @@ fn handle_tab_tear(s: &mut App, uid: &str, tab_index: usize, d: &Drag, tx: &mut 
 
 /// `uids` land at `drop`: in a section, or anywhere in the list out of one.
 pub fn land(s: &mut App, uids: &[String], drop: &Drop) {
-    rearrange_undoable(s, false, |items| model::land(items, uids, drop));
+    rearrange_undoable(s, false, |items| {
+        model::land(items, uids, drop);
+        // Reveal the session on release, keeping the drop target still during the gesture.
+        if let Drop::Into { id, .. } = drop
+            && !model::is_group(id)
+            && let Some(Item::Section(folder)) = items.iter_mut().find(|it| it.is_section(id))
+        {
+            folder.collapsed = false;
+        }
+    });
     if let Some(shown) = visible_uids(s) {
         state_mut(s).selection.step(select::Event::Retain(&shown));
     }

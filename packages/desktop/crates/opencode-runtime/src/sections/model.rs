@@ -99,7 +99,6 @@ impl Doc {
                         let name = s["name"].as_str().unwrap_or_default().to_owned();
                         Some(Section { id, name, collapsed: s["collapsed"].as_bool().unwrap_or(false), members })
                     })
-                    .filter(|s| !s.members.is_empty())
                     .collect()
             })
             .unwrap_or_default();
@@ -126,12 +125,11 @@ impl Doc {
         self.sections.iter().find(|s| s.members.iter().any(|m| m == uid))
     }
 
-    /// Takes `uids` out of every section; a section left empty goes.
+    /// A folder is a drop target even after its last session leaves.
     pub fn pull(&mut self, uids: &[String]) {
         for s in &mut self.sections {
             s.members.retain(|m| !uids.contains(m));
         }
-        self.sections.retain(|s| !s.members.is_empty());
     }
 
     /// Keeps the sessions and the drafts still open; whether anything went.
@@ -140,7 +138,6 @@ impl Doc {
         for s in &mut self.sections {
             s.members.retain(|m| lasting(m) || open.contains(m));
         }
-        self.sections.retain(|s| !s.members.is_empty());
         *self != before
     }
 
@@ -163,7 +160,6 @@ impl Doc {
                 fresh
             });
         }
-        self.sections.retain(|s| !s.members.is_empty());
     }
 }
 
@@ -245,11 +241,25 @@ pub fn items(doc: &Doc, order: &[String]) -> Vec<Item> {
             None => out.push(Item::Tab(u.clone())),
         }
     }
+    // Empty folders and folders containing only closed sessions have no tab to
+    // anchor them. Keep their relative position without reopening their members.
+    if placed.len() != doc.sections.len() {
+        let mut at = 0;
+        for sec in &doc.sections {
+            if let Some(i) = out.iter().position(|it| it.is_section(&sec.id)) {
+                at = i + 1;
+            } else {
+                out.insert(at, Item::Section(Section {
+                    id: sec.id.clone(), name: sec.name.clone(), collapsed: sec.collapsed, members: Vec::new(),
+                }));
+                at += 1;
+            }
+        }
+    }
     out
 }
 
-/// `items` back to a doc (sections in list order, an empty one gone, a project's group only its
-/// tabs) and the tab order.
+/// `items` back to a doc (folders in list order, a project's group only its tabs) and the tab order.
 pub fn split(items: Vec<Item>) -> (Doc, Vec<String>) {
     let mut doc = Doc::default();
     let mut order = Vec::new();
@@ -257,19 +267,18 @@ pub fn split(items: Vec<Item>) -> (Doc, Vec<String>) {
         match it {
             Item::Tab(u) => order.push(u),
             Item::Section(s) if is_group(&s.id) => order.extend(s.members),
-            Item::Section(s) if !s.members.is_empty() => {
+            Item::Section(s) => {
                 order.extend(s.members.iter().cloned());
                 doc.sections.push(s);
             }
-            Item::Section(_) => {}
         }
     }
     (doc, order)
 }
 
-/// Removes empty sections in place so previewing `land` compares cleanly against `items`.
+/// Automatic project groups disappear when empty; user folders stay until removed.
 pub fn compact(items: &mut Vec<Item>) {
-    items.retain(|it| !matches!(it, Item::Section(s) if s.members.is_empty()));
+    items.retain(|it| !matches!(it, Item::Section(s) if is_group(&s.id) && s.members.is_empty()));
 }
 
 /// `uids` (in list order) leave where they were and land at `drop`.
@@ -350,7 +359,7 @@ pub fn ungroup(items: &mut Vec<Item>, uids: &[String]) {
             Item::Section(mut s) => {
                 let (out_of, keep): (Vec<String>, Vec<String>) = s.members.into_iter().partition(|m| uids.contains(m));
                 s.members = keep;
-                if !s.members.is_empty() {
+                if !is_group(&s.id) || !s.members.is_empty() {
                     out.push(Item::Section(s));
                 }
                 out.extend(out_of.into_iter().map(Item::Tab));
@@ -586,7 +595,8 @@ impl Laid {
 
 /// Lays `items` (from `shown`'s uids) out as `shown`'s indices.
 pub fn lay_items(items: Vec<Item>, shown: &[(usize, String)]) -> Laid {
-    let at = |uid: &str| shown.iter().find(|(_, u)| u == uid).map(|(i, _)| *i);
+    let indices: FxHashMap<_, _> = shown.iter().map(|(i, uid)| (uid.as_str(), *i)).collect();
+    let at = |uid: &str| indices.get(uid).copied();
     let entries = items
         .into_iter()
         .filter_map(|it| match it {
@@ -602,20 +612,11 @@ pub fn lay_items(items: Vec<Item>, shown: &[(usize, String)]) -> Laid {
 
 /// Lays `shown` (the tabs the sidebar lists: their index and uid, in tab order) out by `doc`.
 pub fn lay(doc: &Doc, shown: &[(usize, String)]) -> Laid {
-    let at = |uid: &str| shown.iter().find(|(_, u)| u == uid).map(|(i, _)| *i);
-    let mut entries = Vec::new();
-    let mut placed: Vec<&str> = Vec::new();
-    for (i, u) in shown {
-        match doc.section_of(u) {
-            Some(sec) if !placed.contains(&sec.id.as_str()) => {
-                placed.push(&sec.id);
-                entries.push(Entry::Section(sec.clone(), sec.members.iter().filter_map(|m| at(m)).collect()));
-            }
-            Some(_) => {}
-            None => entries.push(Entry::Tab(*i)),
-        }
+    if doc.sections.is_empty() {
+        return Laid { entries: shown.iter().map(|(i, _)| Entry::Tab(*i)).collect() };
     }
-    Laid { entries }
+    let order: Vec<String> = shown.iter().map(|(_, uid)| uid.clone()).collect();
+    lay_items(items(doc, &order), shown)
 }
 
 /// `shown`, each id of `saved` it lacks just above the shown id that came next in `saved`
