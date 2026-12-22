@@ -1,8 +1,8 @@
 ---
-description: Export, sanitize, scrub secrets, and push the current OpenCode session to teslashibe/opencode-sessions.
+description: Share the current session with your team through a private GitHub repository
 ---
 
-Call `smore_share_session` once to share the current OpenCode session with the S'more team.
+Check that the user wants to share this session with everyone who can read the private repository configured in `SMORE_SESSIONS_REPO`. Call `smore_share_session` once on confirmation. Automatic redaction can miss sensitive information.
 
 Optional arguments from the user:
 

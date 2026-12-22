@@ -1,5 +1,5 @@
 ---
-description: Import a teammate's shared session from teslashibe/opencode-sessions into your local OpenCode sidebar.
+description: Import a teammate’s shared session into your sidebar
 ---
 
 Requested session argument:

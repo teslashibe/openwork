@@ -1,18 +1,51 @@
 # S’more OpenWork
 
-[Download OpenWork](https://makesmores.com/openwork/) · [iOS and Android source](https://github.com/teslashibe/openwork-mobile) · [OpenCode](https://opencode.ai/)
+Run AI coding sessions on your Mac and pick them up on your phone
 
-OpenWork is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). It adds guided setup, S’more’s Field Guide theme and a way to work with a squad of assistants. You can skip sign-in and use your own model provider. S’more cloud services are optional.
+**[Download for Mac](https://makesmores.com/openwork/)** · [Release notes and checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) · [Android preview and iOS project](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
-Much love to the OpenCode team at Anomaly and everyone who contributes. They built the native desktop app, the server and the tools we use every day. If you like OpenWork, [give OpenCode a star](https://github.com/anomalyco/opencode).
+OpenWork is a free, open source Mac app built on [OpenCode](https://github.com/anomalyco/opencode). In the preview, choose **No sign in** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
+
+![OpenWork showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
+
+*Mac preview 0.0.4 · The screenshots show the [next version](https://github.com/teslashibe/openwork/pull/9) with sample sessions*
+
+## From a bug report to a fix
+
+Open a project and ask an assistant to reproduce a bug. While it works, start another session to review the tests. Pair the [mobile app](https://github.com/teslashibe/openwork-mobile#connect-a-computer) to answer a question from your phone. Your sessions keep running on the Mac, so leave it awake and connected.
+
+In the 0.0.4 preview, drag related sessions into a folder, or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>B</kbd> to switch between the sidebar and tabs.
+
+<p align="center">
+  <img src="docs/openwork/welcome.webp" width="49%" alt="OpenWork’s winter campsite in dark mode with the No sign in button">
+  <img src="docs/openwork/providers.webp" width="49%" alt="Choosing a model provider during setup in light mode">
+</p>
+
+The current download is [0.0.3](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) for Apple silicon Macs running macOS 13 or later. We signed it with an Apple Development certificate. It hasn’t been notarized, so Gatekeeper may block it.
+
+## Built on OpenCode, with love ♥
+
+The team at Anomaly and the OpenCode community built the native desktop app, the server and the pairing protocol. S’more maintains this independent fork and adds guided setup, the Field Guide theme and Squad. If you enjoy OpenWork, [give OpenCode a star](https://github.com/anomalyco/opencode).
 
 ## Build and contribute
 
-See [OpenWork setup and build instructions](OPENWORK.md) and the [MIT license](LICENSE). Send changes to the `openwork` branch of this fork. We started with [OpenCode v2.6.6](https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c). To try an upstream update, add `https://github.com/anomalyco/opencode.git` as the `upstream` remote, fetch its tags and merge the chosen release on a new branch. Review the desktop changes and run the checks in `OPENWORK.md` before opening a pull request.
+See the [build guide](OPENWORK.md) and [MIT license](LICENSE). For the 0.0.3 build, set `OPENCODE_RUNE_VERSION=0.0.3` and `OPENCODE_CLI_VERSION=2.6.6`. Send pull requests to `openwork` in this fork.
 
-The source includes the desktop app and its extensions. Customer workflows, team provisioning and cloud service credentials are separate from the app. The installation links below are for upstream OpenCode.
+We started with [OpenCode v2.6.6](https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c). To try an upstream update, add `https://github.com/anomalyco/opencode.git` as `upstream`, fetch its tags and merge the chosen release on a new branch. Review the desktop changes and run the checks in `OPENWORK.md`.
 
-## Upstream OpenCode
+<details>
+<summary>Session sharing and the original Mac download</summary>
+
+The public source includes the desktop app and its extensions. It omits internal workflows and provisioning scripts bundled in the original 0.0.3 download.
+
+On the `openwork` branch, sharing requires a private GitHub repository with an initialized `main` branch. Set `SMORE_SESSIONS_REPO=owner/name` in the app’s environment and sign in with the GitHub CLI. To use an existing clean checkout, set `SMORE_SESSIONS_DIR` to its absolute path. Review sessions before sharing them. Automated redaction can miss sensitive information.
+
+</details>
+
+<details>
+<summary>Upstream OpenCode README and installation instructions</summary>
+
+The links below install upstream OpenCode.
 
 <p align="center">
   <a href="https://opencode.ai">
@@ -23,7 +56,7 @@ The source includes the desktop app and its extensions. Customer workflows, team
     </picture>
   </a>
 </p>
-<p align="center">The open source AI coding agent.</p>
+<p align="center">The open source AI coding agent</p>
 <p align="center">
   <a href="https://opencode.ai/discord"><img alt="Discord" src="https://img.shields.io/discord/1391832426048651334?style=flat-square&label=discord" /></a>
   <a href="https://www.npmjs.com/package/@opencode/cli"><img alt="npm" src="https://img.shields.io/npm/v/@opencode/cli?style=flat-square" /></a>
@@ -130,3 +163,5 @@ If you are working on a project that's related to OpenCode and is using "opencod
 ---
 
 **Join our community** [Discord](https://discord.gg/opencode) | [X.com](https://x.com/opencode)
+
+</details>

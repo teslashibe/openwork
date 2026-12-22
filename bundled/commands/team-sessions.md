@@ -1,5 +1,5 @@
 ---
-description: Pull and list shared team sessions from teslashibe/opencode-sessions.
+description: List shared sessions in your team’s private repository
 ---
 
 Call `smore_team_sessions` and display the shared sessions table clearly.
@@ -10,6 +10,6 @@ Optional filter from the user:
 $ARGUMENTS
 ```
 
-- If `$ARGUMENTS` matches a GitHub username (`teslashibe` or `crungjuice`), pass it as `owner`.
+- If `$ARGUMENTS` starts with `@`, pass the GitHub username without the `@` as `owner`.
 - Otherwise, if `$ARGUMENTS` is non-empty, pass it as `query`.
 - Remind the user they can import any listed session into their local OpenCode sidebar with `/pull-session <sessionID>`.

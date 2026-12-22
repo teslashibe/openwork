@@ -1,7 +1,7 @@
 import { execFile as execFileCb } from "node:child_process"
 import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, isAbsolute, join } from "node:path"
 import { promisify } from "node:util"
 
 const execFile = promisify(execFileCb)
@@ -121,22 +121,34 @@ async function resolveOwner(): Promise<string> {
   return userInfo().username.replace(/[^A-Za-z0-9_-]/g, "") || "member"
 }
 
-function resolveSessionsRepoDir(): string {
-  return process.env.SMORE_SESSIONS_DIR?.trim() || join(homedir(), "teslashibe", "opencode-sessions")
-}
-
 async function ensureSessionsRepo(): Promise<string> {
-  const dir = resolveSessionsRepoDir()
-  if (await pathExists(join(dir, ".git"))) {
-    try {
-      await runCmd("git", ["pull", "--rebase", "--autostash", "origin", "main"], dir)
-    } catch {
-      // Offline or empty remote; continue with local state
-    }
-    return dir
+  const repo = process.env.SMORE_SESSIONS_REPO?.trim()
+  if (!repo || !/^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(repo)) {
+    throw new Error("Set SMORE_SESSIONS_REPO to a private GitHub repository (owner/name) before sharing sessions.")
   }
-  await mkdir(dirname(dir), { recursive: true })
-  await runCmd("gh", ["repo", "clone", "teslashibe/opencode-sessions", dir])
+  const dir = process.env.SMORE_SESSIONS_DIR?.trim() || join(homedir(), ".local", "share", "openwork", "sessions", repo)
+  if (!isAbsolute(dir)) throw new Error("SMORE_SESSIONS_DIR must be an absolute path.")
+  const { stdout } = await runCmd("gh", ["repo", "view", `github.com/${repo}`, "--json", "visibility,nameWithOwner"])
+  const info = JSON.parse(stdout)
+  if (info.visibility !== "PRIVATE" || info.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) {
+    throw new Error("Session sharing requires a private repository matching SMORE_SESSIONS_REPO.")
+  }
+  if (!(await pathExists(join(dir, ".git")))) {
+    await mkdir(dirname(dir), { recursive: true })
+    await runCmd("gh", ["repo", "clone", `github.com/${repo}`, dir])
+  }
+  const allowed = [`https://github.com/${repo}`, `git@github.com:${repo}`, `ssh://git@github.com/${repo}`]
+  for (const flags of [[], ["--push"]]) {
+    const url = (await runCmd("git", ["remote", "get-url", ...flags, "--all", "origin"], dir)).stdout.trim()
+    if (!allowed.some((s) => url === s || url === s + ".git")) {
+      throw new Error("Session checkout does not match SMORE_SESSIONS_REPO. Check the fetch and push URLs.")
+    }
+  }
+  if ((await runCmd("git", ["branch", "--show-current"], dir)).stdout.trim() !== "main" ||
+      (await runCmd("git", ["status", "--porcelain"], dir)).stdout.trim()) {
+    throw new Error("Session sharing needs a clean, dedicated checkout on main.")
+  }
+  await runCmd("git", ["pull", "--ff-only", "origin", "main"], dir)
   return dir
 }
 
@@ -232,7 +244,7 @@ function createTools(ctx: PluginContext): ToolDefinition[] {
     {
       name: "smore_share_session",
       description:
-        "Manually export, sanitize, scrub secrets, and push an OpenCode session to the private teslashibe/opencode-sessions repo so teammates can read or import it with /pull-session.",
+        "Export a session to the private GitHub repository configured in SMORE_SESSIONS_REPO. Check the session for sensitive information first.",
       input: {
         type: "object",
         properties: {
@@ -335,7 +347,7 @@ function createTools(ctx: PluginContext): ToolDefinition[] {
         return {
           content: [
             `Shared session **${title}** (\`${targetID}\`) as \`${owner}\`.`,
-            `- Status: ${pushed ? "Committed and pushed to `teslashibe/opencode-sessions`" : "Already up to date on `teslashibe/opencode-sessions`"}`,
+            `- Status: ${pushed ? "Committed and pushed" : "Already up to date"} on \`${process.env.SMORE_SESSIONS_REPO}\``,
             `- Messages exported: ${messages.length} (sanitized + secret-scrubbed)`,
             `- Readable copy: \`${readableRel}\``,
             `- Teammate command: \`/pull-session ${targetID}\``,
@@ -347,13 +359,13 @@ function createTools(ctx: PluginContext): ToolDefinition[] {
     {
       name: "smore_team_sessions",
       description:
-        "Pull the latest index from teslashibe/opencode-sessions and list shared OpenCode sessions from you and teammates.",
+        "List shared OpenCode sessions from your team's private repository.",
       input: {
         type: "object",
         properties: {
           owner: {
             type: "string",
-            description: "Optional GitHub login filter (e.g. teslashibe or crungjuice).",
+            description: "Optional GitHub login filter.",
           },
           query: {
             type: "string",
@@ -414,7 +426,7 @@ function createTools(ctx: PluginContext): ToolDefinition[] {
 
         if (filtered.length === 0) {
           return {
-            content: "No shared sessions found in `teslashibe/opencode-sessions` yet. Share one anytime with `/share-session`.",
+            content: "No shared sessions found. Share one with `/share-session`.",
           }
         }
 
@@ -425,7 +437,7 @@ function createTools(ctx: PluginContext): ToolDefinition[] {
 
         return {
           content: [
-            `Showing ${filtered.length} shared session(s) from \`teslashibe/opencode-sessions\`:`,
+            `Showing ${filtered.length} shared session(s) from \`${process.env.SMORE_SESSIONS_REPO}\`:`,
             "",
             "| Session ID | Owner | Title | Project | Shared (UTC) | Note |",
             "|---|---|---|---|---|---|",
@@ -440,7 +452,7 @@ function createTools(ctx: PluginContext): ToolDefinition[] {
     {
       name: "smore_pull_session",
       description:
-        "Pull a teammate's shared session from teslashibe/opencode-sessions and import it into your local OpenCode session list.",
+        "Import a teammate's shared session from the configured private repository into your local OpenCode session list.",
       input: {
         type: "object",
         properties: {
@@ -484,7 +496,7 @@ function createTools(ctx: PluginContext): ToolDefinition[] {
         }
 
         if (matches.length === 0) {
-          throw new Error(`Session "${queryID}" was not found in teslashibe/opencode-sessions. Run /team-sessions to see available IDs.`)
+          throw new Error(`Session "${queryID}" was not found. Run /team-sessions to see available IDs.`)
         }
         const exact = matches.find((m) => m.id === queryID)
         const chosen = exact ?? (matches.length === 1 ? matches[0] : undefined)
