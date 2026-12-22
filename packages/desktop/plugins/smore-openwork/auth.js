@@ -64,9 +64,10 @@ function sharedName(name) {
 
 function create(services, originArg) {
     const Http = services.Http;
-    const Secrets = services.Secrets;
     const Process = services.Process;
     const origin = resolveOrigin(originArg);
+    // A loopback development server must never see a production credential.
+    const Secrets = origin === PRODUCTION_ORIGIN ? services.Secrets : null;
     const sharedService = origin === PRODUCTION_ORIGIN ? SHARED_SERVICE : SHARED_SERVICE_DEV;
 
     let signInToken = "";
@@ -203,6 +204,17 @@ function create(services, originArg) {
         signInToken = "";
         await writeToken(token);
         return { ok: true, next: "done" };
+    }
+
+    async function exchange(proof, current) {
+        const res = await send("POST", "/auth/device/exchange", proof);
+        if (res.status !== 200) return failure(res);
+        if (!current() || !res.json || !res.json.workspaceId) {
+            if (res.json && isDeviceToken(res.json.token)) await send("POST", "/auth/logout", null, res.json.token);
+            return { ok: false, reason: "start_again" };
+        }
+        const result = await accept(res);
+        return Object.assign({}, result, { workspaceId: res.json.workspaceId });
     }
 
     // Emails a six-digit code. `mode` is "signin" or "signup".
@@ -364,6 +376,7 @@ function create(services, originArg) {
 
     return {
         origin,
+        exchange,
         sendCode,
         verifyCode,
         secondStep,

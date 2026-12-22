@@ -358,12 +358,14 @@ export async function runDynamicWorkflow(input: RunDynamicWorkflowInput): Promis
         if (argArray.length === 0) {
           throw new Error("new Date() without arguments is disabled in dynamic workflows; pass a timestamp via args")
         }
+        // oxlint-disable-next-line no-restricted-globals -- Forward the proxy's newTarget so Date subclasses keep their prototype.
         return Reflect.construct(target, argArray, newTarget) as object
       },
       get(target, prop, receiver) {
         if (prop === "now") {
           return deterministicError("Date.now()")
         }
+        // oxlint-disable-next-line no-restricted-globals -- Forward symbol keys and the original receiver to inherited accessors.
         return Reflect.get(target, prop, receiver) as unknown
       }
     })

@@ -327,6 +327,33 @@ impl App {
         }
     }
 
+    pub(crate) fn can_switch_layout(&self) -> bool {
+        !self.narrow() && !self.settings_open() && !self.window.is_settings()
+    }
+
+    /// Both layouts use the same tabs, including open drafts and pinned sessions.
+    pub(crate) fn toggle_sidebar(&mut self, tx: &mut Tx) -> bool {
+        use crate::settings::new_navigation::NavMode;
+        if !self.can_switch_layout() {
+            return false;
+        }
+        if self.shows_sidebar() && !*self.sidebar_open {
+            // A window saved by an older release can still have a collapsed sidebar.
+            crate::view::sidebar::toggle_dock(self, tx);
+            *self.sidebar_open = true;
+            self.peek_event(PeekEvent::DockOpened, *self.clock);
+            if self.peek_state().due().is_some() {
+                tx.wake_after(Duration::from_secs_f64(PEEK_HANDOFF_TIMEOUT));
+            }
+            return true;
+        }
+        let mode = if self.shows_sidebar() { NavMode::Tabs } else { NavMode::Sessions };
+        *self.sidebar_open = true;
+        self.change_settings(|x| x.new_navigation.mode = mode);
+        self.sync_tab_layout(tx);
+        true
+    }
+
     /// Reconciles the shell layout with Settings' Layout and Tab position, and starts the switch.
     /// It ends a tab drag, a rename and the peek first, so nothing is mid-gesture while the tabs fly.
     pub fn sync_tab_layout(&mut self, tx: &mut Tx) {

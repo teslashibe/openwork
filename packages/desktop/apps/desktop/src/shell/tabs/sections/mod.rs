@@ -3,7 +3,7 @@
 //!
 //! Every window shares one set of sections (`sidebar.sections` in the global store, changes
 //! carried live to the other windows); each window's tab order is its list's (`model`): a closed
-//! draft leaves its section, and a section left empty goes. A closed session stays in its section,
+//! draft leaves its folder, and empty folders remain. A closed session stays in its folder,
 //! which the Recent sidebar lists too (`sessions`).
 
 mod old_groups;

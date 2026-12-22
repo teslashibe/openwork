@@ -31,6 +31,7 @@ pub fn visible_uids(s: &App) -> Vec<String> {
 pub fn vertical(s: &App, p: &Pal) -> El {
     let pinned = pinned_area::vertical(s, p, false);
     let empty = pinned.is_none()
+        && crate::tabs::sections::state(s).doc.sections.is_empty()
         && !s.tabs.iter().any(|t| s.tab_in_strip(t) && !pins::holds(s, t))
         && !(s.live() && crate::launch::waiting(s));
     let lead = if empty {

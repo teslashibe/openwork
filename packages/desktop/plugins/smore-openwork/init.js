@@ -15,6 +15,7 @@ const parts = require("./parts");
 const migration = require("./migration");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
+const browserAuth = require("./browser_auth");
 const squad = require("./squad");
 const accountUi = require("./account_ui");
 
@@ -93,6 +94,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const ownNameEditor = ctx.CreateEditor("");
     const ownUrlEditor = ctx.CreateEditor("");
     const ownKeyEditor = ctx.CreateEditor("");
+    const ownModelEditor = ctx.CreateEditor("");
     const repoUrlEditor = ctx.CreateEditor("");
     const authSecondEditor = ctx.CreateEditor("");
 
@@ -109,10 +111,13 @@ module.exports = plugin.defineWindow((ctx) => {
         step: "bring", // "bring" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
         prov: "anti",
         moreOpen: false,
-        kinds: { ins: true, skills: true, tools: true, sess: true },
+        kinds: { ins: true, skills: true, tools: true, sess: false },
+        sources: {},
         scanned: false,
-        tools: migration.FALLBACK_TOOLS,
-        claudeAuth: { found: true, email: "" },
+        tools: [],
+        scan: "pending",
+        claudeAuth: { found: false, email: "" },
+        archive: null,
         bringDone: 0,
         bringTotal: 0,
         region: "intl",
@@ -133,7 +138,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
     let disposed = false;
     let oauthPollHandle = null;
-    let bringTickHandle = null;
+    let oauth = { phase: "idle" };
+    let browser = { phase: "idle" };
     let autoDialogScheduled = false;
     let authCoolHandle = null;
 
@@ -142,14 +148,18 @@ module.exports = plugin.defineWindow((ctx) => {
             task.cancel(oauthPollHandle);
             oauthPollHandle = null;
         }
-        if (bringTickHandle != null) {
-            task.cancel(bringTickHandle);
-            bringTickHandle = null;
+        const pending = oauth;
+        oauth = { phase: "idle" };
+        if (pending.phase === "waiting") {
+            task.spawn(() => providers.cancelBrowserOAuthAsync(Server, pending.serverId, pending.attempt.attemptID));
         }
+        uiState.oauthUrl = "";
+        connectKeyEditor.SetText("");
     }
 
     ctx.Disposing.Connect(() => {
         disposed = true;
+        cancelBrowser();
         stopTimers();
         if (authCoolHandle != null) {
             task.cancel(authCoolHandle);
@@ -192,26 +202,83 @@ module.exports = plugin.defineWindow((ctx) => {
         if (uiState.scanned) return;
         uiState.scanned = true;
         task.spawn(async () => {
-            const [scanRes, serverConn] = await Promise.all([
-                migration.scanMacToolsAsync(Process),
-                providers.readConnectedServerProvidersAsync(Server),
-            ]);
+            const scanRes = await migration.scanMacToolsAsync(Process);
             if (disposed) return;
             uiState.tools = scanRes.tools;
+            uiState.sources = {};
+            uiState.scan = scanRes.error ? "failed" : "done";
             uiState.claudeAuth = scanRes.claudeAuth;
-            if (Object.keys(serverConn).length > 0) {
-                updateOnboarding({ connected: serverConn });
-            } else {
-                bump();
-            }
+            bump();
         });
+    }
+
+    // A catalog entry alone does not mean its provider has a working connection.
+    // Only publish the most recent response when plugins load in quick succession.
+    let discovery = null;
+    const localModels = {};
+    async function refreshModels() {
+        const request = {};
+        discovery = request;
+        const serverConn = await providers.readConnectedServerProvidersAsync(Server);
+        if (disposed || discovery !== request) return;
+        const catalog = Models.List();
+        const connected = {};
+        const discovered = {};
+        for (const a of providers.ALL_ACCOUNTS) {
+            const local = a.key === "lm" || a.key === "ollama";
+            const ids = catalog.filter((m) => m.providerId === a.serverId && m.modelId &&
+                (!local || (localModels[a.key] || []).includes(m.modelId))).map((m) => m.modelId);
+            connected[a.key] = Boolean(ids.length && (local || serverConn[a.key]));
+            discovered[a.key] = connected[a.key] ? ids : [];
+        }
+        const prev = readOnboarding();
+        if (JSON.stringify(prev.connected) !== JSON.stringify(connected) || JSON.stringify(prev.discovered) !== JSON.stringify(discovered)) {
+            updateOnboarding({ connected, discovered });
+        }
+        return connected;
+    }
+
+    async function refreshLocal() {
+        const addresses = readOnboarding().localAddresses || {};
+        for (const key of ["ollama", "lm"]) {
+            if (!addresses[key]) continue;
+            const result = await providers.probeLocalServerAsync(Http, key, addresses[key]);
+            if (disposed) return;
+            localModels[key] = result.list;
+        }
+        await refreshModels();
+    }
+
+    async function confirmProvider(key) {
+        const current = uiState.step;
+        const connection = oauth;
+        connectKeyEditor.SetText("");
+        ownKeyEditor.SetText("");
+        veniceKeyEditor.SetText("");
+        await refreshModels();
+        for (let i = 0; i < 12 && !readOnboarding().connected[key]; i++) {
+            if (disposed || uiState.step !== current || connection !== oauth) return;
+            await task.wait(0.25);
+        }
+        if (disposed || uiState.step !== current || connection !== oauth) return;
+        if (!readOnboarding().connected[key]) {
+            uiState.connectError = "No models available yet. Go back and refresh models, or check your connection";
+        } else {
+            uiState.connectError = "";
+            uiState.step = "models";
+        }
+        bump();
     }
 
     // Optional `--openwork-screen=<name>` launch override for headless visual verification (`--snap` / `--tree`).
     const forcedScreen = App && typeof App.Arg === "function" ? App.Arg("openwork-screen") : null;
     if (!forcedScreen) {
+        Models.Changed.Connect(refreshModels);
+        Server.OnEvent("integration.updated").Connect(refreshModels);
+        task.spawn(refreshLocal);
         task.spawn(async () => {
-            await providers.seedOpenWorkDefaultsAsync(Process);
+            const result = await providers.seedOpenWorkDefaultsAsync(Process);
+            if (!disposed && !result.ok) Toast.Error("Couldn’t prepare OpenWork", result.error || "Check your OpenCode settings");
         });
     }
 
@@ -239,16 +306,22 @@ module.exports = plugin.defineWindow((ctx) => {
             const who = await session.account();
             if (disposed) return;
             const st = readOnboarding();
-            if (who.ok && (st.account !== "in" || st.email !== who.email)) {
-                updateOnboarding({ account: "in", email: who.email, name: who.name || st.name || "" });
-            } else if (!who.ok && who.reason === "signed_out" && st.account === "in") {
-                updateOnboarding({ account: "none", email: "" });
-            }
             // Signed in, or S’more could not be reached and the last launch was signed in: read
             // the workspace. A sign-in that ended while the app was closed is cleared up.
             if (who.ok || (who.reason !== "signed_out" && st.account === "in")) {
                 await smoreAccount.signedIn(false);
+                if (who.ok && smoreAccount.state().phase === "ready") {
+                    updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
+                } else if (smoreAccount.state().phase === "choosing") {
+                    uiState.identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
+                    updateOnboarding({ account: "none", email: "" });
+                    uiState.welcomeAuth = "signin";
+                    uiState.authStep = smoreAccount.state().workspaces.length ? "workspace" : "retry";
+                    if (st.stage !== "welcome") Dialog.Open("signin");
+                    bump();
+                }
             } else if (who.reason === "signed_out" && st.account === "in") {
+                updateOnboarding({ account: "none", email: "", name: "", userId: "" });
                 await smoreAccount.signedOut();
             }
         });
@@ -258,6 +331,8 @@ module.exports = plugin.defineWindow((ctx) => {
     if (forcedScreen && !uiState.forcedScreenApplied) {
         uiState.forcedScreenApplied = true;
         uiState.scanned = true;
+        uiState.scan = "done";
+        uiState.tools = migration.FALLBACK_TOOLS;
         uiState.claudeAuth = { found: true, email: "dana@larkfield.example" };
         // The account's own screens, and a sample account behind every signed-in screen.
         accountScreen = smoreAccount.showScreen(
@@ -353,7 +428,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 };
             } else if (clean.startsWith("connect-")) {
                 uiState.step = "connect";
-                uiState.prov = clean.slice(8);
+                uiState.prov = clean === "connect-claudeweb" ? "claude" : clean.slice(8);
                 if (uiState.prov === "lm") {
                     localAddrEditor.SetText("http://localhost:1234");
                 } else if (uiState.prov === "ollama") {
@@ -361,6 +436,10 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
             } else {
                 uiState.step = clean;
+            }
+            if (clean === "bringing" || clean === "brought") {
+                uiState.sources = { cc: true, cx: true, oc: true };
+                uiState.kinds.sess = true;
             }
             if (clean === "bringing") {
                 uiState.bringTotal = 166;
@@ -374,6 +453,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function openSetupAt(stepName) {
         ensureScanned();
+        uiState.sources = {};
         uiState.step = stepName || "bring";
         uiState.connectError = "";
         updateOnboarding({ stage: "setup" });
@@ -403,6 +483,9 @@ module.exports = plugin.defineWindow((ctx) => {
     // Start browser OAuth flow and poll completion in the background.
     function beginBrowserFlow(flowKey) {
         stopTimers();
+        const request = { phase: "starting" };
+        oauth = request;
+        connectKeyEditor.SetText("");
         uiState.step = "connect";
         uiState.prov = flowKey;
         uiState.oauthUrl = "";
@@ -412,7 +495,19 @@ module.exports = plugin.defineWindow((ctx) => {
 
         task.spawn(async () => {
             const started = await providers.startBrowserOAuthAsync({ Server, System }, flowKey);
-            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+            if (disposed || oauth !== request || uiState.step !== "connect" || uiState.prov !== flowKey) {
+                if (started.ok) await providers.cancelBrowserOAuthAsync(Server, started.serverId, started.attemptId);
+                return;
+            }
+            if (!started.ok) {
+                oauth = { phase: "failed" };
+                uiState.connectError = started.error;
+                bump();
+                return;
+            }
+            const pending = { phase: "waiting", attempt: started.attempt, serverId: started.serverId };
+            oauth = pending;
+            System.OpenExternal(started.url);
             uiState.oauthUrl = started.url;
             uiState.oauthAttemptId = started.attemptId;
             uiState.oauthServerId = started.serverId;
@@ -422,15 +517,14 @@ module.exports = plugin.defineWindow((ctx) => {
                 const pollOnce = () => {
                     oauthPollHandle = task.delay(1.5, () => {
                         task.spawn(async () => {
-                            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+                            if (disposed || oauth !== pending || uiState.step !== "connect" || uiState.prov !== flowKey) return;
                             const status = await providers.pollBrowserOAuthAsync(Server, started.serverId, started.attemptId);
-                            if (disposed || uiState.step !== "connect" || uiState.prov !== flowKey) return;
-                            if (status.done) {
+                            if (disposed || oauth !== pending || uiState.step !== "connect" || uiState.prov !== flowKey) return;
+                            if (status.done || Date.now() >= started.attempt.time.expires) {
+                                oauth = { phase: status.ok ? "complete" : "failed" };
+                                uiState.oauthUrl = "";
                                 if (status.ok) {
-                                    const acctKey = flowKey === "claudeweb" ? "claude" : flowKey;
-                                    updateOnboarding({ connected: { [acctKey]: true } });
-                                    uiState.step = "models";
-                                    bump();
+                                    await confirmProvider(flowKey);
                                 } else {
                                     uiState.connectError = "Sign-in did not complete, try opening the browser link again";
                                     bump();
@@ -446,44 +540,30 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // Step 1 copy-only migration runner with smooth progress updates.
+    function selectedTools() {
+        return uiState.tools.filter((tool) => uiState.sources[tool.id] === true);
+    }
+
+    // Snapshot the selections before starting the copy.
     function runBringOver() {
-        const total = migration.countSelectedItems(uiState.tools, uiState.kinds);
-        if (total <= 0) {
-            uiState.step = "models";
-            bump();
-            return;
-        }
+        const tools = selectedTools();
+        const kinds = { ...uiState.kinds };
+        const total = migration.countSelectedItems(tools, kinds);
+        if (!total || uiState.step !== "bring" || uiState.scan !== "done") return;
         stopTimers();
         uiState.step = "bringing";
         uiState.bringTotal = total;
         uiState.bringDone = 0;
         bump();
 
-        let copyFinished = false;
-        const stepChunk = Math.max(1, Math.ceil(total / 10));
-        const tick = () => {
-            bringTickHandle = task.delay(0.14, () => {
-                if (disposed || uiState.step !== "bringing") return;
-                const cap = copyFinished ? total : Math.max(1, total - stepChunk);
-                const next = Math.min(cap, uiState.bringDone + stepChunk);
-                uiState.bringDone = next;
-                if (copyFinished && next >= total) {
-                    uiState.bringDone = total;
-                    uiState.step = "brought";
-                    bump();
-                } else {
-                    bump();
-                    tick();
-                }
-            });
-        };
-        tick();
-
         task.spawn(async () => {
-            await migration.importMacToolsAsync(Process, uiState.kinds);
-            if (disposed) return;
-            copyFinished = true;
+            const result = await migration.importMacToolsAsync(Process, kinds, tools.map((tool) => tool.id));
+            if (disposed || uiState.step !== "bringing") return;
+            uiState.archive = result;
+            uiState.bringDone = result.copied;
+            uiState.step = "brought";
+            if (result.dest) updateOnboarding({ archive: result.dest });
+            bump();
         });
     }
 
@@ -494,7 +574,7 @@ module.exports = plugin.defineWindow((ctx) => {
     function runTitlebarCloudOrSignIn() {
         const st = readOnboarding();
         if (st.account === "in") {
-            System.OpenExternal("https://app.makesmores.com");
+            smoreAccount.openCloud();
         } else {
             startAuth("signin");
             Dialog.Open("signin");
@@ -552,9 +632,16 @@ module.exports = plugin.defineWindow((ctx) => {
     // S’more sign-in, in the app (`DesktopSignUp.dc.html`, `DesktopSignIn.dc.html`): the email,
     // the emailed code, then the account's second step when it has one. `auth.js` talks to
     // S’more; this only moves between pages and shows what came back.
-    function startAuth(mode) {
+    function cancelBrowser() {
+        if (browser.stop) browser.stop();
+        browser = { phase: "idle" };
+    }
+
+    function startAuth(mode, native) {
+        cancelBrowser();
+        uiState.browserWorkspace = "";
         uiState.welcomeAuth = mode;
-        uiState.authStep = "email";
+        uiState.authStep = native || forcedScreen ? "email" : "browser";
         uiState.authBusy = false;
         uiState.authError = "";
         uiState.authBackup = false;
@@ -562,6 +649,45 @@ module.exports = plugin.defineWindow((ctx) => {
         authSecondEditor.SetText("");
         session.forgetSignIn();
         bump();
+        if (uiState.authStep !== "browser") return;
+        const attempt = { phase: "starting" };
+        browser = attempt;
+        attempt.stop = browserAuth.listen(Process, (event) => {
+            if (disposed || browser !== attempt) return;
+            attempt.phase = event.phase;
+            if (event.phase === "waiting") {
+                const { state, challenge, port } = event.result;
+                attempt.match = state.slice(0, 8);
+                const route = `/app/desktop/openwork?state=${state}&challenge=${challenge}&port=${port}`;
+                const path = mode === "signup" ? `/app/sign-up?return_to=${encodeURIComponent(route)}` : route;
+                System.OpenExternal(session.origin + path);
+            } else if (event.phase === "exchanging") {
+                uiState.authBusy = true;
+                task.spawn(async () => {
+                    const current = () => !disposed && browser === attempt;
+                    const answer = await session.exchange(event.result, current);
+                    if (!current()) return;
+                    if (!answer.ok) {
+                        attempt.phase = "failed";
+                        uiState.authBusy = false;
+                        uiState.authError = "Couldn’t confirm sign-in. Start again or use an email code";
+                        bump();
+                        return;
+                    }
+                    uiState.browserWorkspace = answer.workspaceId;
+                    await authFinish(() => {
+                        if (readOnboarding().stage === "welcome") openSetupAt("bring");
+                        else {
+                            Dialog.Close();
+                            if (readOnboarding().stage === "setup") task.defer(() => Dialog.Open("setup"));
+                        }
+                    });
+                });
+            } else {
+                uiState.authError = "Browser sign-in ended. Try again or use an email code";
+            }
+            bump();
+        });
     }
 
     function tickAuthCool() {
@@ -618,6 +744,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // The sign-in is done: the form goes back to its first page and the caller carries on.
     function authDone(onSignedIn) {
+        cancelBrowser();
         uiState.welcomeAuth = null;
         uiState.authStep = "email";
         uiState.authBusy = false;
@@ -634,19 +761,43 @@ module.exports = plugin.defineWindow((ctx) => {
     async function authFinish(onSignedIn) {
         const who = await session.account();
         if (disposed) return;
-        const email = who.ok ? who.email : uiState.authEmail;
-        const name = who.ok && who.name ? who.name : authNameEditor.Text().trim();
-        updateOnboarding({ account: "in", email, name });
-        await smoreAccount.signedIn(true);
+        if (!who.ok) {
+            if (who.reason === "signed_out") {
+                await smoreAccount.signedOut();
+                updateOnboarding({ account: "none", email: "", name: "" });
+                startAuth("signin");
+            } else {
+                uiState.authStep = "retry";
+            }
+            authFailed(who);
+            return;
+        }
+        uiState.identity = { account: "in", userId: who.id || "", email: who.email, name: who.name || "" };
+        await smoreAccount.signedIn(true, uiState.browserWorkspace);
         if (disposed) return;
         const found = smoreAccount.state();
-        if (found.phase === "choosing" && found.workspaces.length > 1) {
+        if (found.phase === "choosing" && found.workspaces.length) {
             uiState.authStep = "workspace";
             uiState.authBusy = false;
             uiState.authError = "";
             bump();
             return;
         }
+        if (found.phase !== "ready") {
+            uiState.authBusy = false;
+            if (found.phase === "out") {
+                startAuth("signin");
+                uiState.authError = "Your sign-in expired. Sign in again";
+            } else {
+                uiState.authStep = "retry";
+                uiState.authError = found.phase === "choosing"
+                    ? "This account has no workspace. Check your invitation or use another account"
+                    : "Couldn’t load workspaces. Check your connection and try again";
+            }
+            bump();
+            return;
+        }
+        updateOnboarding(uiState.identity);
         authDone(onSignedIn);
     }
 
@@ -716,6 +867,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // "Email" and "Step 1 of 3" over one bar per step, the bars filled up to the current step.
     function renderAuthProgress(mode) {
+        if (uiState.authStep === "browser" || uiState.authStep === "retry") return null;
         // The workspace page is the last step of a sign-in that has one.
         const names =
             uiState.authStep === "workspace"
@@ -788,7 +940,25 @@ module.exports = plugin.defineWindow((ctx) => {
         let fields = null;
         let action = null;
         let links = null;
-        if (step === "email") {
+        if (step === "browser") {
+            fields = ui.text(browser.match ? `Confirm ${browser.match} in your browser to connect this Mac` : "Opening your browser…",
+                { size: 15, lineHeight: 22, wrap: true, color: "text-strong" });
+            action = ui.button({ key: "auth-browser-restart", text: "Start again", variant: "primary", loading: busy,
+                onPress: view.Handler(() => startAuth(mode)) });
+            links = !busy ? authLink("auth-native", "Use an email code on this Mac", view.Handler(() => startAuth(mode, true))) : null;
+        } else if (step === "retry") {
+            action = ui.button({ key: "smore-auth-retry", text: "Retry", variant: "primary", loading: busy,
+                onPress: view.Handler(async () => {
+                    uiState.authBusy = true;
+                    bump();
+                    await authFinish(onSignedIn);
+                }) });
+            links = authLink("smore-retry-other", "Use another account", view.Handler(async () => {
+                await session.signOut();
+                await smoreAccount.signedOut();
+                startAuth("signin");
+            }));
+        } else if (step === "email") {
             fields = ui.col({ w: "full", gap: 20 }, [
                 isSignup ? authField("smore-auth-name", "Your name", authNameEditor, "", { placeholder: "Dana Kim" }) : null,
                 authField("smore-auth-email", "Work email", authEmailEditor, "We’ll email you a six-digit code", {
@@ -807,7 +977,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ),
             ]);
         } else if (step === "code") {
-            fields = authField("smore-auth-code", "Six-digit code", authCodeEditor, "Good for 10 minutes, or use the link in the email", {
+            fields = authField("smore-auth-code", "Six-digit code", authCodeEditor, "Enter the code here within 10 minutes", {
                 mono: true,
                 disabled: busy,
                 onSubmit: verify,
@@ -824,7 +994,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 ),
             ]);
         } else if (step === "workspace") {
-            fields = smoreAccount.workspacePicker(view, () => authDone(onSignedIn));
+            fields = smoreAccount.workspacePicker(view, () => {
+                if (smoreAccount.state().phase !== "ready") return;
+                updateOnboarding(uiState.identity);
+                authDone(onSignedIn);
+            });
         } else if (step === "second") {
             fields = authField(
                 "smore-auth-second",
@@ -936,7 +1110,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             ? campScene(view, { placement: uiState.welcomeAuth === "signup" ? "signup" : "welcome" })
                             : null,
                         // Top wordmark bar + centered welcome card.
-                        ui.col({ w: "full", h: "full", align: "center", raise: true }, [
+                        ui.col({ w: "full", h: "full", align: "center", raise: true, scrollY: Boolean(uiState.welcomeAuth) }, [
                             ui.row({ w: "full", h: 64, px: 24, align: "center", shrink: false }, [
                                 parts.flameWordmark(),
                                 ui.spacer({ grow: 1 }),
@@ -946,6 +1120,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                         text: "Back",
                                         variant: "ghost-muted",
                                         onPress: view.Handler(() => {
+                                            cancelBrowser();
                                             uiState.welcomeAuth = null;
                                             uiState.authError = "";
                                             session.forgetSignIn();
@@ -1071,14 +1246,18 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "signin",
         title: "Sign in to S’more",
         size: "normal",
+        onDismiss() {
+            cancelBrowser();
+            session.forgetSignIn();
+        },
         render(view) {
             const ver = `${changed.Version()}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
             return view.Memo("signin-dialog", ver, () =>
-                ui.col({ w: "full", pad: 20, gap: 16 }, [
+                ui.col({ w: "full", h: "full", scrollY: true, pad: 20, gap: 16 }, [
                     renderAuthProgress(uiState.welcomeAuth || "signin"),
                     renderAuthForm(view, uiState.welcomeAuth || "signin", true, () => {
                         Dialog.Close();
-                        Toast.Success("Signed in to S’more", "S’more cloud is ready");
+                        Toast.Success("Signed in to S’more", "Workspace selected");
                         if (readOnboarding().stage === "setup") {
                             task.defer(() => Dialog.Open("setup"));
                         }
@@ -1110,13 +1289,9 @@ module.exports = plugin.defineWindow((ctx) => {
                             return;
                         }
                         if (acct.key === "claude") {
-                            if (uiState.claudeAuth && uiState.claudeAuth.found) {
-                                uiState.step = "connect";
-                                uiState.prov = "claude";
-                                bump();
-                            } else {
-                                beginBrowserFlow("claudeweb");
-                            }
+                            uiState.step = "connect";
+                            uiState.prov = "claude";
+                            bump();
                             return;
                         }
                         const flow = providers.FLOWS[acct.key];
@@ -1136,6 +1311,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ownNameEditor.SetText("");
                         ownUrlEditor.SetText("");
                         ownKeyEditor.SetText("");
+                        ownModelEditor.SetText("");
                         uiState.step = "connect";
                         uiState.prov = acct.key;
                         bump();
@@ -1151,6 +1327,9 @@ module.exports = plugin.defineWindow((ctx) => {
         size: "large",
         radius: 12,
         onDismiss() {
+            stopTimers();
+            ownKeyEditor.SetText("");
+            veniceKeyEditor.SetText("");
             if (readOnboarding().stage === "setup") {
                 updateOnboarding({ stage: "done" });
                 task.spawn(async () => {
@@ -1177,6 +1356,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ownNameEditor.Version(),
                 ownUrlEditor.Version(),
                 ownKeyEditor.Version(),
+                ownModelEditor.Version(),
                 repoUrlEditor.Version(),
             ].join(":");
 
@@ -1184,13 +1364,15 @@ module.exports = plugin.defineWindow((ctx) => {
                 const hasSmore = st.account === "in";
                 const conn = st.connected || {};
                 // S’more's models are there once a workspace is chosen, not at sign-in alone.
-                const anyModelReady =
-                    smoreAccount.state().phase === "ready" || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key]));
-                const totalItems = migration.countSelectedItems(uiState.tools, uiState.kinds);
+                const smoreReady = hasSmore && smoreAccount.models().length > 0;
+                const anyModelReady = smoreReady || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key] && (forcedScreen || (st.discovered && st.discovered[a.key] && st.discovered[a.key].length))));
+                const selected = selectedTools();
+                const totalItems = migration.countSelectedItems(selected, uiState.kinds);
 
                 // Compute header (`title`, `description`, `stepNumber`).
                 let headerTitle = "Bring your set-up over";
-                let headerLine = toolCountSentence(uiState.tools.length);
+                let headerLine = uiState.scan === "pending" ? "Looking for tools on this Mac" :
+                    uiState.scan === "failed" ? "Couldn’t check this Mac. Retry or start fresh" : toolCountSentence(uiState.tools.length);
                 let stepNum = 1;
 
                 if (step === "bringing") {
@@ -1198,13 +1380,14 @@ module.exports = plugin.defineWindow((ctx) => {
                     headerLine = "Copies only, your other tools stay as they are";
                     stepNum = 1;
                 } else if (step === "brought") {
-                    headerTitle = "Your set-up is here";
-                    headerLine = `${uiState.bringTotal || totalItems} items copied, the originals are untouched`;
+                    const archive = uiState.archive || {};
+                    headerTitle = archive.failed ? "Some items couldn’t be archived" : "Local archive";
+                    headerLine = `${uiState.bringDone} copied, ${archive.skipped || 0} skipped, ${archive.failed || 0} failed`;
                     stepNum = 1;
                 } else if (step === "models") {
                     headerTitle = "Connect your models";
                     headerLine = hasSmore
-                        ? "S’more is ready, add your own accounts any time"
+                        ? smoreReady ? "S’more models are available" : "Signed in. Waiting for available models"
                         : "Connect an account, or sign in to S’more";
                     stepNum = 2;
                 } else if (step === "venice") {
@@ -1223,7 +1406,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     stepNum = 2;
                 } else if (step === "work") {
                     headerTitle = "Squad";
-                    headerLine = "A lead model splits each request across team members";
+                    headerLine = "Use /openwork-team followed by your task to ask the lead to delegate";
                     stepNum = 3;
                 } else if (step === "folder") {
                     headerTitle = "Choose where to work";
@@ -1238,22 +1421,32 @@ module.exports = plugin.defineWindow((ctx) => {
                 // ── STEP 1A: Bring your set-up over (`DesktopBring.dc.html`) ──────────────
                 if (step === "bring") {
                     const toolRows = uiState.tools.map((t) =>
-                        parts.listRow({
+                        ui.checkbox({
                             key: `found-${t.id}`,
-                            leading: parts.letterTile(t.init, false),
-                            title: t.name,
+                            text: t.name,
+                            w: "full",
+                            minH: 56,
+                            px: 16,
+                            py: 10,
+                            surface: "layer-1",
                             description: migration.formatToolLine(t, null),
+                            checked: uiState.sources[t.id] === true,
+                            onChange: view.Handler((ev) => {
+                                uiState.sources[t.id] = Boolean(ev && ev.checked);
+                                bump();
+                            }),
                         }),
                     );
                     const kindDefs = [
                         ["ins", "Instructions"],
-                        ["skills", "Skills"],
-                        ["tools", "Connected tools"],
+                        ["skills", "Skill guides"],
+                        ["tools", "Tool names"],
                         ["sess", "Past sessions"],
                     ];
                     bodyNodes = [
-                        parts.section("Found on this Mac", [
-                            parts.listCard("found-tools-list", toolRows),
+                        parts.section("Choose sources", [
+                            toolRows.length ? parts.listCard("found-tools-list", toolRows) :
+                                ui.text(headerLine, { size: 13, color: "text-weak", wrap: true }),
                         ]),
                         parts.section("What to bring", [
                             ui.row({ w: "full", gap: 20, wrap: true }, kindDefs.map(([k, label]) =>
@@ -1268,13 +1461,17 @@ module.exports = plugin.defineWindow((ctx) => {
                                 }),
                             )),
                         ]),
+                        ui.text("Only selected sources go into the local archive. Files may contain private text. Nothing runs automatically", { size: 13, color: "text-weak", wrap: true }),
                     ];
+                    if (selected.length && !totalItems) headerLine = "Choose a category available in the selected sources";
+                    if (totalItems) headerLine = `${totalItems} ${totalItems === 1 ? "item" : "items"} selected`;
                     footerLeft = [
                         ui.button({
                             key: "bring-start-fresh",
                             text: "Start fresh",
                             variant: "ghost",
                             onPress: view.Handler(() => {
+                                uiState.sources = {};
                                 uiState.step = "models";
                                 bump();
                             }),
@@ -1283,9 +1480,16 @@ module.exports = plugin.defineWindow((ctx) => {
                     footerRight = [
                         ui.button({
                             key: "bring-it-over",
-                            text: "Bring it over",
+                            text: uiState.scan === "failed" ? "Retry" : "Save archive",
+                            disabled: !totalItems && uiState.scan !== "failed",
                             variant: "primary",
-                            onPress: view.Handler(() => runBringOver()),
+                            onPress: view.Handler(() => {
+                                if (uiState.scan !== "failed") return runBringOver();
+                                uiState.scanned = false;
+                                uiState.scan = "pending";
+                                ensureScanned();
+                                bump();
+                            }),
                         }),
                     ];
                 }
@@ -1294,7 +1498,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 else if (step === "bringing") {
                     const tot = Math.max(1, uiState.bringTotal || totalItems || 1);
                     const cur = Math.min(tot, uiState.bringDone);
-                    bodyNodes = [
+                    bodyNodes = forcedScreen ? [
                         parts.section(`${cur} of ${tot} items`, [
                             ui.progressBar({
                                 key: "bringing-progress",
@@ -1304,7 +1508,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 label: "Items copied",
                             }),
                         ]),
-                    ];
+                    ] : [ui.text(`Archiving up to ${tot} items on this Mac…`, { size: 14, color: "text-weak" })];
                     footerRight = [
                         ui.button({
                             key: "bringing-disabled",
@@ -1317,7 +1521,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
                 // ── STEP 1C: Your set-up is here (`DesktopBrought.dc.html`) ───────────────
                 else if (step === "brought") {
-                    const copiedRows = uiState.tools
+                    const copiedRows = selected
                         .map((t) => {
                             const line = migration.formatToolLine(t, uiState.kinds);
                             if (!line) return null;
@@ -1330,7 +1534,17 @@ module.exports = plugin.defineWindow((ctx) => {
                             });
                         })
                         .filter(Boolean);
-                    bodyNodes = [parts.listCard("copied-tools-list", copiedRows)];
+                    bodyNodes = forcedScreen ? [parts.listCard("copied-tools-list", copiedRows)] : [
+                        ui.text(uiState.archive.dest
+                            ? "Review the files in Finder. The archive includes up to 200 transcripts per tool and an index of up to 500 OpenCode sessions"
+                            : "Couldn’t finish the archive. Check your file permissions and available space", { size: 14, wrap: true }),
+                        uiState.archive.dest ? ui.button({ text: "Show in Finder", variant: "outline",
+                            onPress: view.Handler(() => System.Reveal(uiState.archive.dest)) }) : null,
+                    ];
+                    footerLeft = [ui.button({ text: "Back", variant: "ghost", onPress: view.Handler(() => {
+                        uiState.step = "bring";
+                        bump();
+                    }) })];
                     footerRight = [
                         ui.button({
                             key: "brought-continue",
@@ -1355,7 +1569,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         title: "S’more",
                         description: smoreLine,
                         right: hasSmore
-                            ? ui.badge({ text: "Connected", variant: "success" })
+                            ? ui.badge({ text: smoreReady ? "Models available" : "Signed in", variant: smoreReady ? "success" : "neutral" })
                             : ui.button({
                                 key: "prov-signin-smore",
                                 text: "Sign in",
@@ -1390,6 +1604,10 @@ module.exports = plugin.defineWindow((ctx) => {
                             }),
                         ]),
                         uiState.moreOpen ? parts.listCard("models-more-list", moreRows) : null,
+                        ui.button({ text: "Refresh models", variant: "ghost", onPress: view.Handler(async () => {
+                            await refreshLocal();
+                            if (hasSmore && !smoreReady) await smoreAccount.signedIn(false);
+                        }) }),
                     ];
                     footerLeft = [
                         ui.button({
@@ -1401,6 +1619,11 @@ module.exports = plugin.defineWindow((ctx) => {
                                 bump();
                             }),
                         }),
+                        ui.button({ key: "models-later", text: "Set up later", variant: "ghost", onPress: view.Handler(() => {
+                            uiState.step = "folder";
+                            uiState.connectError = "";
+                            bump();
+                        }) }),
                     ];
                     footerRight = [
                         ui.button({
@@ -1446,9 +1669,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         );
                         uiState.connectBusy = false;
                         if (res.ok) {
-                            updateOnboarding({ connected: { venice: true } });
-                            uiState.step = "models";
-                            bump();
+                            await confirmProvider("venice");
                         } else {
                             uiState.connectError = res.error || "Could not connect Venice";
                             bump();
@@ -1528,15 +1749,14 @@ module.exports = plugin.defineWindow((ctx) => {
                     let badgeText = "";
                     let badgeVariant = "neutral";
                     if (pv.kind === "browser") {
-                        statusText = "Finish signing in there, this window moves on by itself";
-                        badgeText = "Waiting";
+                        statusText = oauth.phase === "waiting" ? oauth.attempt.instructions || "Finish in your browser" : pv.line;
+                        badgeText = oauth.phase === "failed" ? "Try again" : oauth.phase === "complete" ? "Checking models" : "Waiting";
                         badgeVariant = "neutral";
                     } else if (pv.kind === "found") {
                         statusText = uiState.claudeAuth && uiState.claudeAuth.email
                             ? `Signed in as ${uiState.claudeAuth.email}`
-                            : "Claude credentials detected on this Mac";
-                        badgeText = "Found on this Mac";
-                        badgeVariant = "success";
+                            : "Run claude auth login in Terminal, then check your sign-in here";
+                        badgeText = "";
                     } else if (pv.kind === "local") {
                         statusText = up
                             ? `Running at ${hostLabel}, ${loc.models} ${loc.models === 1 ? "model" : "models"} found`
@@ -1573,9 +1793,10 @@ module.exports = plugin.defineWindow((ctx) => {
                                 right: [
                                     ui.button({
                                         text: "Copy link",
+                                        disabled: !uiState.oauthUrl,
                                         variant: "ghost",
                                         onPress: view.Handler(() => {
-                                            const link = uiState.oauthUrl || pv.fallbackUrl || "";
+                                            const link = uiState.oauthUrl;
                                             if (link) {
                                                 System.CopyText(link);
                                                 Toast.Info("Link copied");
@@ -1583,13 +1804,16 @@ module.exports = plugin.defineWindow((ctx) => {
                                         }),
                                     }),
                                     ui.button({
-                                        text: "Open again",
+                                        text: "Start again",
                                         variant: "outline",
                                         onPress: view.Handler(() => beginBrowserFlow(uiState.prov)),
                                     }),
                                 ],
                             }),
                         );
+                        if (oauth.phase === "waiting" && (oauth.attempt.mode === "code" || oauth.attempt.paste)) {
+                            rows.push(authField("oauth-code", "Code or redirect URL", connectKeyEditor, "", { secure: true }));
+                        }
                     }
 
                     if (pv.region) {
@@ -1715,6 +1939,17 @@ module.exports = plugin.defineWindow((ctx) => {
                                 }),
                             }),
                             parts.listRow({
+                                key: "connect-own-model",
+                                title: "Model ID",
+                                description: "Use the exact ID from your provider",
+                                right: ui.field({
+                                    key: "connect-own-model-input",
+                                    editor: ownModelEditor,
+                                    placeholder: "Model ID",
+                                    w: 330,
+                                }),
+                            }),
+                            parts.listRow({
                                 key: "connect-own-key",
                                 title: "API key",
                                 description: "Kept on this Mac",
@@ -1748,22 +1983,24 @@ module.exports = plugin.defineWindow((ctx) => {
                                 bump();
                             }),
                         }),
-                        uiState.prov === "claude"
-                            ? ui.button({
-                                key: "connect-claude-other",
-                                text: "Use another account",
-                                variant: "ghost-muted",
-                                onPress: view.Handler(() => beginBrowserFlow("claudeweb")),
-                            })
-                            : null,
                     ];
 
                     if (pv.kind === "browser") {
+                        const canPaste = oauth.phase === "waiting" && (oauth.attempt.mode === "code" || oauth.attempt.paste);
                         footerRight = [
                             ui.button({
-                                text: "Waiting for sign-in",
+                                text: canPaste ? "Submit code" : oauth.phase === "failed" ? "Retry" : "Waiting for sign-in",
                                 variant: "neutral",
-                                disabled: true,
+                                disabled: !canPaste && oauth.phase !== "failed",
+                                onPress: view.Handler(async () => {
+                                    if (!canPaste) return beginBrowserFlow(uiState.prov);
+                                    const pending = oauth;
+                                    const ok = await providers.finishBrowserOAuthAsync(Server, uiState.oauthServerId, uiState.oauthAttemptId, connectKeyEditor.Text().trim());
+                                    if (oauth !== pending) return;
+                                    connectKeyEditor.SetText("");
+                                    uiState.connectError = ok ? "" : "Couldn’t verify that code. Start again";
+                                    bump();
+                                }),
                             }),
                         ];
                     } else if (pv.kind === "local" && !up) {
@@ -1791,15 +2028,22 @@ module.exports = plugin.defineWindow((ctx) => {
                                     if (pv.kind === "found") {
                                         const r = await providers.connectLocalClaudeAsync({ Server });
                                         ok = r.ok;
+                                        err = r.error || "";
                                     } else if (pv.kind === "local") {
                                         const addr = localAddrEditor.Text().trim() || pv.defaultAddr;
+                                        const probe = await providers.probeLocalServerAsync(Http, pv.key, addr);
                                         const r = await providers.saveLocalProviderAsync(
                                             { Process, Server },
                                             pv.key,
                                             addr,
-                                            loc ? loc.list : [],
+                                            probe.list,
                                         );
+                                        if (r.ok) {
+                                            localModels[pv.key] = probe.list;
+                                            updateOnboarding({ localAddresses: Object.assign({}, readOnboarding().localAddresses, { [pv.key]: addr }) });
+                                        }
                                         ok = r.ok;
+                                        err = r.error || "";
                                     } else if (pv.kind === "key") {
                                         const key = connectKeyEditor.Text().trim();
                                         let extraCfg = null;
@@ -1825,9 +2069,10 @@ module.exports = plugin.defineWindow((ctx) => {
                                         const customName = ownNameEditor.Text().trim() || "Custom provider";
                                         const baseURL = ownUrlEditor.Text().trim();
                                         const key = ownKeyEditor.Text().trim();
-                                        if (!baseURL || !key) {
+                                        const model = ownModelEditor.Text().trim();
+                                        if (!/^(https:\/\/[a-z0-9.-]+|http:\/\/(127\.0\.0\.1|localhost))(:\d+)?(\/[^\s?#]*)?$/i.test(baseURL) || !key || !model) {
                                             ok = false;
-                                            err = "Enter both a Base URL and an API key";
+                                            err = "Enter an HTTPS or localhost address, a model ID and an API key";
                                         } else {
                                             const r = await providers.saveProviderKeyAsync(
                                                 { Server, Process, Secrets },
@@ -1838,7 +2083,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                                     name: customName,
                                                     package: "@opencode/ai/providers/openai-compatible",
                                                     baseURL,
-                                                    models: [["default", customName]],
+                                                    models: [[model, model]],
                                                 },
                                             );
                                             ok = r.ok;
@@ -1851,9 +2096,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
                                     uiState.connectBusy = false;
                                     if (ok) {
-                                        updateOnboarding({ connected: { [pv.key]: true } });
-                                        uiState.step = "models";
-                                        bump();
+                                        await confirmProvider(pv.key);
                                     } else {
                                         uiState.connectError = err || "Could not connect provider";
                                         bump();
@@ -1900,12 +2143,12 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.button({
                             key: "work-continue",
                             text: "Continue",
+                            disabled: !resolved.lead || !resolved.crew,
                             variant: "primary",
-                            onPress: view.Handler(() => {
+                            onPress: view.Handler(async () => {
+                                const saved = await squad.syncSquadToServerAsync(Process, Composer, resolved);
+                                if (!saved.ok) return Toast.Error("Couldn’t save Squad", saved.error);
                                 updateSquad(resolved);
-                                task.spawn(async () => {
-                                    await squad.syncSquadToServerAsync(Process, Composer, resolved);
-                                });
                                 uiState.step = "folder";
                                 bump();
                             }),
@@ -2118,9 +2361,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 const modelOptions = squad.buildModelOptions(st, Models, smoreAccount.models(), smoreAccount.text);
                 const resolved = squad.resolveSquadValues(sq, st, modelOptions);
                 const applyPatch = (patch) => {
-                    const next = Object.assign({}, resolved, updateSquad(patch));
+                    const next = Object.assign({}, resolved, patch);
                     task.spawn(async () => {
-                        await squad.syncSquadToServerAsync(Process, Composer, next);
+                        const saved = await squad.syncSquadToServerAsync(Process, Composer, next);
+                        if (saved.ok) updateSquad(next);
+                        else Toast.Error("Couldn’t save Squad", saved.error);
                     });
                 };
 
@@ -2192,6 +2437,17 @@ module.exports = plugin.defineWindow((ctx) => {
     });
 
     // 8. Commands & slash commands (`/setup` and `/squad`).
+    ctx.AddCommand({
+        id: "show-archive",
+        title: "S’more OpenWork: Show last archive in Finder",
+        section: "general",
+        run() {
+            const dest = readOnboarding().archive;
+            if (dest) System.Reveal(dest);
+            else Toast.Info("No archive yet", "Use /setup to save a local archive");
+        },
+    });
+
     ctx.AddCommand({
         id: "run-setup",
         title: "S’more OpenWork: Run set-up",

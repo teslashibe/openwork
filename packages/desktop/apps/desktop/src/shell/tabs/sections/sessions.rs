@@ -1,12 +1,16 @@
-//! Sections from the Recent sidebar, which lists every session, open as a tab or not: a session
-//! goes into a section, a new one or out of its own by its uid (`tabs::session_uid`, its tab's).
-//! A section folds there under the list's own collapse state (`section:<id>`).
+//! Folder creation in both sidebars and membership changes in Recent. A session's
+//! UID stays the same whether its tab is open or closed. Recent tracks folds by `section:<id>`.
 
 use opencode_i18n::t;
 use rune::Tx;
 
-use super::{Section, naming, naming_step, state, update};
+use super::{Section, naming, naming_step, state, state_mut, update};
 use crate::App;
+
+fn remember(s: &mut App, created: bool) {
+    let before = super::ops::capture_snapshot(s, created, None);
+    state_mut(s).history.push(before);
+}
 
 /// Session `uid` to the end of section `id`.
 pub fn add(s: &mut App, uid: &str, id: &str) {
@@ -14,6 +18,7 @@ pub fn add(s: &mut App, uid: &str, id: &str) {
     if doc.get(id).is_none() || doc.section_of(uid).is_some_and(|x| x.id == id) {
         return;
     }
+    remember(s, false);
     let uid = uid.to_owned();
     update(s, |d| {
         d.pull(std::slice::from_ref(&uid));
@@ -21,24 +26,44 @@ pub fn add(s: &mut App, uid: &str, id: &str) {
             sec.members.push(uid);
         }
     });
+    crate::shell::navigation::state_mut(s).collapsed.remove(&list_id(id));
 }
 
-/// A new section of session `uid`, after the others, its name field open in its header.
+/// The sidebar action creates a folder before the user has picked any sessions.
+pub fn new_folder(s: &mut App, tx: &mut Tx) {
+    s.close_settings();
+    super::clear_selection(s);
+    create_folder(s, Vec::new(), tx);
+}
+
 pub fn create(s: &mut App, uid: &str, tx: &mut Tx) {
+    create_folder(s, vec![uid.to_owned()], tx);
+}
+
+fn create_folder(s: &mut App, members: Vec<String>, tx: &mut Tx) {
+    naming_step(s, naming::Event::Commit, tx);
+    // A new empty folder is tentative until naming finishes. Escape preserves redo.
+    if !members.is_empty() {
+        remember(s, true);
+    }
     let id = crate::windows::store::new_id();
     let name = state(s).doc.unique_name(t!("rune.sections.new"), &id);
-    let section = Section { id: id.clone(), name: name.clone(), collapsed: false, members: vec![uid.to_owned()] };
+    let section = Section { id: id.clone(), name: name.clone(), collapsed: false, members };
     update(s, |d| {
-        d.pull(&section.members);
+        if !section.members.is_empty() {
+            d.pull(&section.members);
+        }
         d.sections.push(section);
     });
     naming_step(s, naming::Event::Start { section: &id, text: "", before: &name, created: true }, tx);
-    tx.scroll_into_view_in(crate::shell::navigation::list::SCROLL_KEY, format!("nav-vhdr-{}", list_id(&id)));
+    let scroll = if super::on(s) { super::SCROLL_KEY } else { crate::shell::navigation::list::SCROLL_KEY };
+    tx.scroll_into_view_in(scroll, super::FIELD);
 }
 
 /// Session `uid` out of its section.
 pub fn remove(s: &mut App, uid: &str) {
     if state(s).doc.section_of(uid).is_some() {
+        remember(s, false);
         let gone = [uid.to_owned()];
         update(s, |d| d.pull(&gone));
     }

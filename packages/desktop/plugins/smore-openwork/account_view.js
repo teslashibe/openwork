@@ -327,26 +327,29 @@ function buyDialog(env, model, on) {
     const data = model.data;
     const workspace = model.workspace;
 
-    if (state.phase === "waiting") {
+    if (state.phase === "waiting" || state.phase === "unknown") {
+        const unknown = state.phase === "unknown";
         const item = bought(env, state, data);
         return ui.col({ w: "full" }, [
-            header("smore-buy-header", t("buy.waiting.title"), t("buy.waiting.line")),
+            header("smore-buy-header", t(unknown ? "buy.unknown.title" : "buy.waiting.title"), t(unknown ? "buy.unknown.line" : "buy.waiting.line")),
             body("smore-buy-waiting", [
                 parts.listCard("smore-buy-waiting-card", [
                     parts.listRow({
                         key: "smore-buy-waiting-row",
                         title: item.title,
                         description: t("buy.waiting.row", { price: item.price, workspace }),
-                        right: ui.badge({ text: t("buy.waiting.badge") }),
+                        right: ui.badge({ text: t(unknown ? "buy.unknown.badge" : "buy.waiting.badge") }),
                     }),
                 ]),
             ]),
             parts.dialogFooter(
-                [],
-                [
-                    ui.button({ key: "smore-buy-cancel", text: t("buy.cancel"), variant: "ghost", onPress: on.close }),
-                    outlineButton("smore-buy-reopen", t("buy.reopen"), on.reopen),
-                ],
+                [ui.button({ key: "smore-buy-cancel", text: t("buy.close"), variant: "ghost", onPress: on.close })],
+                unknown
+                    ? [
+                        outlineButton("smore-buy-billing", t("buy.unknown.billing"), on.billing),
+                        ui.button({ key: "smore-buy-check", text: t("buy.unknown.check"), variant: "primary", onPress: on.check }),
+                    ]
+                    : [outlineButton("smore-buy-reopen", t("buy.reopen"), on.reopen)],
                 false,
             ),
         ]);

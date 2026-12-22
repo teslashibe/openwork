@@ -162,11 +162,12 @@ pub(crate) fn toggle_button(s: &App, p: &Pal, open: bool, handoff: bool) -> El {
             .center()
             .child(el().size(7.0, 7.0).radius(3.5).fill(p.bg_accent))
     };
+    let switch = if open { t!("rune.navigation.showTabs") } else { t!("rune.navigation.showSidebar") };
     let b = el()
         .key("sidebar-toggle")
         .role("button")
-        .label(if unread { t!("command.sidebar.toggle.unread") } else { t!("command.sidebar.toggle") })
-        .help(t!("command.sidebar.toggle"))
+        .label(if unread { t!("rune.navigation.showSidebarUnread") } else { switch })
+        .help(switch)
         .help_keys(crate::keymap::Bind::Sidebar.keycaps())
         .size(28.0, 28.0)
         .radius(6.0)

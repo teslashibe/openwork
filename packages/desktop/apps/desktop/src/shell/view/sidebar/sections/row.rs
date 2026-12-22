@@ -667,7 +667,6 @@ fn build_tab_row(
     slot_key: &str,
     editing: Option<El>,
 ) -> El {
-    let hidden_by_preview = place.hidden;
     let is_editing = editing.is_some();
     let has_avatar = m.draft || (!place.bare && m.line2.design.tile());
     let touch_cap = ctx.touch_caps.map(|(with_av, no_av)| if has_avatar { with_av } else { no_av });
@@ -691,7 +690,7 @@ fn build_tab_row(
         r = r.description(super::super::pins::row_description(m.raw_mark, m.muted, show_draft));
     }
     r = r
-        .hover(if m.active || hidden_by_preview || m.marked || is_editing { Color::TRANSPARENT } else { p.hover })
+        .hover(if m.active || place.hidden || m.marked || is_editing { Color::TRANSPARENT } else { p.hover })
         .hover_group_focus()
         .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
             tx.live_only();
@@ -724,12 +723,12 @@ fn build_tab_row(
         .w_full()
         .h(row_h + super::REACH * 2.0)
         .py(super::REACH)
-        .motion(super::GLIDE)
-        .transition(super::tab_transition(ctx.reduced_motion));
+        .motion(if place.hidden { rune::Spring::NONE } else { super::GLIDE })
+        .transition(super::tab_transition(ctx.reduced_motion || place.hidden));
     // A layout switch flies a tab between the titlebar's strip and the sidebar. A tab that just
     // moved within the list (into or out of a section) has no partner to fly from: it fades out
     // where it was and in where it lands (`row_motion`).
-    if !place.moved {
+    if !place.moved && !place.hidden {
         slot = slot.matched(format!("{}-{}", crate::view::tab_strip::MATCHED, m.uid));
     }
     slot = slot
@@ -741,8 +740,10 @@ fn build_tab_row(
         slot = super::super::pins::marked_slot(slot, muted_bell(p, row_h > super::ROW_H, super::REACH + super::ROW_H), m.raw_mark);
     }
     slot = if place.over { slot.raise() } else { slot };
-    if hidden_by_preview {
-        slot.opacity(0.0).opacity_motion(rune::Spring::NONE).offset(0.0, 0.0).offset_motion(rune::Anim::INSTANT).motion_intent(rune::MotionIntent::CUT)
+    if place.hidden {
+        // While the preview glides home, keep the landed row available for another grab.
+        let slot = if sec::state(s).drag.settling().is_some() { slot.dim(0.0) } else { slot.opacity(0.0) };
+        slot.opacity_motion(rune::Spring::NONE).offset(0.0, 0.0).offset_motion(rune::Anim::INSTANT).motion_intent(rune::MotionIntent::CUT)
     } else {
         slot.opacity(1.0).opacity_motion(rune::Spring::NONE).offset(0.0, shift).motion_intent(rune::MotionIntent::CUT)
     }

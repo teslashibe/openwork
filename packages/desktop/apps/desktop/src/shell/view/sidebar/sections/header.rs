@@ -144,12 +144,11 @@ pub(super) fn group_place(s: &App, section: &Section, tabs: &[usize], project: O
 /// Visual-only header for the floating section drag preview in `preview.rs`.
 pub(super) fn preview_header(s: &App, p: &Pal, section: &Section, tabs: &[usize], lifted: bool) -> El {
     let collapsed = section.collapsed;
-    let group = sec::model::is_group(&section.id);
-    let label = section_head::label(section.name.clone(), if lifted { p.text } else { section_head::heading_ink(p) }, group);
+    let label = section_head::label(section.name.clone(), if lifted { p.text } else { section_head::heading_ink(p) }, true);
     let status = collapsed.then(|| mark(s, tabs)).flatten();
     let slot = end_slot(p, status, false);
     row().key("head").w_full().h(H).pl(section_head::PAD_START).pr(4.0).gap(section_head::GAP).center_y().radius(section_head::RADIUS).motion(super::GLIDE)
-        .children(group.then(|| group_avatar(s, p, section, group_project(s, section, tabs)))).child(label).children(section_head::folded_count(s, p, collapsed, tabs.len())).child(el().grow(1.0))
+        .child(group_avatar(s, p, section, group_project(s, section, tabs))).child(label).children(section_head::folded_count(s, p, collapsed, tabs.len())).child(el().grow(1.0))
         .child(section_head::tail(slot))
 }
 
@@ -172,14 +171,15 @@ pub(super) fn group_project<'a>(s: &'a App, section: &Section, tabs: &[usize]) -
     tabs.first().and_then(|&i| s.tabs.get(i)).and_then(|t| crate::view::tab_strip::project_of(s, t))
 }
 
-/// A project's group's avatar (Group by Project): the project's badge, or a folder for no project.
+fn folder_icon(p: &Pal) -> El {
+    section_head::project_badge_slot(icon(&ic::FOLDER, 16.0).color(p.icon_muted))
+}
+
 fn group_avatar(s: &App, p: &Pal, section: &Section, project: Option<&model::Project>) -> El {
-    let inner = if section.id == sec::model::GROUP {
-        icon(&ic::FOLDER, 16.0).color(p.icon_muted)
-    } else {
-        crate::icons::badge(s, p, project, &section.name)
-    };
-    section_head::project_badge_slot(inner)
+    if !sec::model::is_group(&section.id) || section.id == sec::model::GROUP {
+        return folder_icon(p);
+    }
+    section_head::project_badge_slot(crate::icons::badge(s, p, project, &section.name))
 }
 
 fn hash_env(p: &Pal, h: &mut DefaultHasher) {
@@ -255,7 +255,7 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize], hidden
     with_prefixed_key("sec-head-", &section.id, |head_key| {
         rune::memo(head_key, ver, || {
             let head = header_shell(p, section, count, &hd, target || hidden_sec, head_key);
-            let label = section_head::heading(section.name.clone(), if target { p.text } else { section_head::heading_ink(p) }, (!target).then_some(p.muted), group);
+            let label = section_head::heading(section.name.clone(), if target { p.text } else { section_head::heading_ink(p) }, (!target).then_some(p.muted), true);
             let action = match group.then(|| group_place(s, section, tabs, project)).flatten() {
                 Some((server, place)) => Some(project_head::new_button(p, super::row::SLOT, server, place)),
                 None => (!group).then(|| remove_button(p, &section.id)),
@@ -265,10 +265,10 @@ pub(super) fn header(s: &App, p: &Pal, section: &Section, tabs: &[usize], hidden
                 None => end_slot(p, status, false),
             };
             let end = section_head::tail(slot);
-            let avatar = group.then(|| group_avatar(s, p, section, project));
+            let avatar = group_avatar(s, p, section, project);
             let (wash, ring) = target_tint(p, hd.direct, hd.member).unwrap_or((Color::TRANSPARENT, 0.0));
             let head = head.pl(section_head::PAD_START).pr(section_head::PAD_END).gap(section_head::GAP)
-                .children(avatar).child(label).children(section_head::folded_count(s, p, collapsed, count)).child(el().grow(1.0))
+                .child(avatar).child(label).children(section_head::folded_count(s, p, collapsed, count)).child(el().grow(1.0))
                 .child(end);
             wire_header_actions(head.fill(wash).box_shadow(Pal::ring_in(p.accent.alpha(ring))), &section.id)
         })
@@ -300,7 +300,8 @@ pub(crate) fn recent(s: &App, p: &Pal, key: &str, id: &str, name: &str, collapse
         let id: Rc<str> = Rc::from(id);
         let (toggle_id, rename_id, menu_id) = (Rc::clone(&id), Rc::clone(&id), id);
         head.hover(p.hover).pl(section_head::PAD_START).pr(section_head::PAD_END).gap(section_head::GAP)
-            .child(section_head::heading(name.to_owned(), section_head::heading_ink(p), Some(p.muted), false))
+            .child(folder_icon(p))
+            .child(section_head::heading(name.to_owned(), section_head::heading_ink(p), Some(p.muted), true))
             .children(section_head::folded_count(s, p, collapsed, count))
             .child(el().grow(1.0))
             .child(section_head::tail(slot))
@@ -332,8 +333,10 @@ fn name_field(p: &Pal, field: &rune::TextEdit, pad_x: f32, radius: f32) -> El {
                     .naming
                     .editing()
                     .is_some_and(|(id, f)| sec::state(s).naming.is_created(id) && f.history_len().0 == 0 && !f.is_composing());
-                if untouched_create && sec::run_undo(s, false, tx) {
-                    return true;
+                if untouched_create {
+                    sec::naming_step(s, naming::Event::Commit, tx);
+                    tx.blur();
+                    return sec::run_undo(s, false, tx);
                 }
                 return false;
             }

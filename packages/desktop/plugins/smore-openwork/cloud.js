@@ -182,8 +182,10 @@ function create(session) {
             return { ok: false, reason: reasonOf(res) };
         }
         const body = record(res.json);
-        const status = body.status === "paid" || body.status === "ended" ? body.status : "open";
-        return { ok: true, status, credits: count(body.credits) };
+        if (body.id !== checkoutId || !["open", "paid", "ended"].includes(body.status)) {
+            return { ok: false, reason: "unavailable" };
+        }
+        return { ok: true, status: body.status, credits: count(body.credits) };
     }
 
     return { workspaces, billing, models, startCheckout, checkout };

@@ -9,74 +9,18 @@
 // The file names the keychain item and never has the token in it. Signed out, or with no workspace
 // chosen, both entries are removed, so S’more's models are not offered.
 //
-// A plugin cannot write outside its own folders, so a child process edits the file: JavaScript
-// for Automation (`/usr/bin/osascript`), which every Mac has. Other systems are not covered.
+const config = require("./config");
 
 const PROVIDER_ID = "smore";
 const PROVIDER_PACKAGE = "@opencode/ai/providers/openai-compatible";
 const CREDITS_PER_DOLLAR = 1000;
 
-// Reads `{ provider, identity }` as JSON on standard input and sets or removes `providers.smore`
-// and `identities.smore`. A config that is not plain JSON (comments are legal in it) is left
-// exactly as it is. A scratch run (`RUNE_DIRS_ROOT`) writes under the scratch root, as the
-// plugin's other config writers do.
-const JXA_WRITE_CONFIG = `
-ObjC.import("Foundation");
-function run() {
-    const fm = $.NSFileManager.defaultManager;
-    const env = ObjC.deepUnwrap($.NSProcessInfo.processInfo.environment);
-    const stdin = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
-    const input = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(stdin, $.NSUTF8StringEncoding)));
-    const scratch = env.SMORE_OPENWORK_MIGRATION_HOME || env.RUNE_DIRS_ROOT || "";
-    const dir = scratch
-        ? scratch + "/.config/opencode"
-        : env.OPENCODE_CONFIG_DIR || (env.XDG_CONFIG_HOME || env.HOME + "/.config") + "/opencode";
-    let path = dir + "/opencode.json";
-    if (!fm.fileExistsAtPath(path) && fm.fileExistsAtPath(dir + "/opencode.jsonc")) {
-        path = dir + "/opencode.jsonc";
-    }
-    path = ObjC.unwrap($(path).stringByResolvingSymlinksInPath);
-    let before = "";
-    let data = {};
-    if (fm.fileExistsAtPath(path)) {
-        before = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null));
-        if (typeof before !== "string") {
-            return JSON.stringify({ ok: false, reason: "unreadable" });
-        }
-        if (before.trim() !== "") {
-            try {
-                data = JSON.parse(before);
-            } catch (_err) {
-                return JSON.stringify({ ok: false, reason: "not_plain_json" });
-            }
-        }
-        if (!data || typeof data !== "object" || Array.isArray(data)) {
-            return JSON.stringify({ ok: false, reason: "not_plain_json" });
-        }
-    }
-    function put(section, value) {
-        const entries = data[section] && typeof data[section] === "object" && !Array.isArray(data[section]) ? data[section] : {};
-        if (value) {
-            entries.smore = value;
-        } else {
-            delete entries.smore;
-        }
-        if (Object.keys(entries).length > 0) {
-            data[section] = entries;
-        } else {
-            delete data[section];
-        }
-    }
-    put("providers", input.provider);
-    put("identities", input.identity);
-    const after = JSON.stringify(data, null, 2) + "\\n";
-    if (after === before || (before === "" && Object.keys(data).length === 0)) {
-        return JSON.stringify({ ok: true, changed: false });
-    }
-    fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(dir, true, $(), null);
-    const wrote = $(after).writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null);
-    return JSON.stringify({ ok: Boolean(wrote), changed: Boolean(wrote), reason: wrote ? "" : "unwritable" });
-}
+const UPDATE = `
+for section, key in (("providers","provider"), ("identities","identity")):
+    if payload[key]:
+        data.setdefault(section, {})["smore"] = payload[key]
+    elif section in data:
+        data[section].pop("smore", None)
 `;
 
 // A model's price in the runtime's unit (US dollars for a million tokens): 1,000 credits are
@@ -131,31 +75,13 @@ function providerSpec(origin, workspaceId, models) {
     };
 }
 
-async function write(Process, payload) {
-    if (!Process || typeof Process.RunAsync !== "function") {
-        return { ok: false, reason: "unsupported" };
-    }
-    try {
-        const out = await Process.RunAsync({
-            program: "/usr/bin/osascript",
-            args: ["-l", "JavaScript", "-e", JXA_WRITE_CONFIG],
-            stdin: JSON.stringify(payload),
-            timeout: 20,
-        });
-        const answer = out && out.ok && typeof out.stdout === "string" ? JSON.parse(out.stdout) : null;
-        return answer && typeof answer === "object" ? answer : { ok: false, reason: "unsupported" };
-    } catch (_err) {
-        return { ok: false, reason: "unsupported" };
-    }
-}
-
 // Gives the runtime the S’more provider for one workspace. `command` prints the device token
 // (`session.sharedCommand`).
 function offer(Process, origin, workspaceId, models, command) {
     if (!workspaceId || !command || models.length === 0) {
         return withdraw(Process);
     }
-    return write(Process, {
+    return config.write(Process, UPDATE, {
         provider: providerSpec(origin, workspaceId, models),
         identity: { type: "command", name: "S’more", command },
     });
@@ -163,7 +89,7 @@ function offer(Process, origin, workspaceId, models, command) {
 
 // Takes the S’more provider away.
 function withdraw(Process) {
-    return write(Process, { provider: null, identity: null });
+    return config.write(Process, UPDATE, { provider: null, identity: null });
 }
 
 module.exports = { PROVIDER_ID, offer, withdraw };

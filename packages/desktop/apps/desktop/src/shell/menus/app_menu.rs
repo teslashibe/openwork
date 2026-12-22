@@ -363,7 +363,7 @@ fn close_tab_blocked_by_modal(s: &App) -> bool {
 fn enabled(s: &App, act: Act) -> bool {
     match act {
         Act::ToggleTerminal => s.active_session_id().is_some(),
-        Act::ToggleSidebar => s.shows_sidebar(),
+        Act::ToggleSidebar => s.can_switch_layout(),
         Act::CloseTab => !close_tab_blocked_by_modal(s),
         // Off where no updater runs, as the app menu's item is (`main.ts:123`).
         Act::CheckForUpdates => crate::updater::shared_enabled(),

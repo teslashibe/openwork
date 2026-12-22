@@ -348,11 +348,22 @@ fn update_tab_drag(spec: TabDragSpec, raw_dy: f32, viewport: Option<[f32; 2]>, r
     // Measure from the carried pill's vertical centre with a gentle leading-edge advance so a
     // 1-slot drag (`±31 pt`) swaps cleanly regardless of where inside the 28 pt row the press landed.
     let pointer_y = base_y + hit_dy + hit_dy.clamp(-8.0, 8.0);
-    let next_raw = zone_at(&before, end, &uids, pointer_y);
-    let raw_zone = match prev_raw {
-        p if p != next_raw && (zone_at(&before, end, &uids, pointer_y - HYST) == p || zone_at(&before, end, &uids, pointer_y + HYST) == p) => p,
-        _ => next_raw,
-    };
+    // The row-swap advance can overshoot an empty folder. Anywhere on another
+    // folder's header, follow the actual grab point instead of the pill's centre.
+    let header = before.blocks.iter().find_map(|block| {
+        let BlockPos::Section { id, head, collapsed, members, .. } = block else { return None };
+        if (head[0]..head[1]).contains(&(grab_y + hit_dy)) && !model::is_group(id) && !uids.iter().all(|u| members.contains(u)) {
+            return Some(Drop::Into { id: id.clone(), prepend: !collapsed });
+        }
+        None
+    });
+    let raw_zone = header.or_else(|| {
+        let next = zone_at(&before, end, &uids, pointer_y);
+        match prev_raw {
+            p if p != next && (zone_at(&before, end, &uids, pointer_y - HYST) == p || zone_at(&before, end, &uids, pointer_y + HYST) == p) => p,
+            _ => next,
+        }
+    });
     let mut after_items = items.clone();
     let drop = raw_zone.clone().filter(|d| fits_group(&items, &uids, d, &grouping)).filter(|d| {
         model::land(&mut after_items, &uids, d);

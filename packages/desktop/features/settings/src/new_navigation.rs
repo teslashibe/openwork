@@ -10,7 +10,7 @@ named_enum! {
     NavMode {
         Tabs => "tabs", "navigation.setting.mode.tabs",
         Sessions => "sessions", "rune.navigation.mode.sidebar",
-    } default Tabs
+    } default Sessions
 }
 
 named_enum! {
@@ -30,7 +30,7 @@ named_enum! {
         Project => "project", "navigation.setting.groupBy.project",
         Server => "server", "navigation.setting.groupBy.server",
         Date => "date", "navigation.setting.groupBy.date",
-    } default None
+    } default Status
 }
 
 impl GroupBy {
@@ -126,20 +126,20 @@ pub struct NavigationSettings {
     pub show_count: bool,
     pub row_actions: Vec<RowAction>,
     pub hide_action: HideAction,
-    /// Always off: the menu doesn't offer subagents, so a saved value is ignored.
+    /// Show child sessions underneath the session that started them.
     pub subagents: bool,
     /// Archived sessions and the running shelf are always off: the menu doesn't offer them.
     pub archived: bool,
     pub running_at_bottom: bool,
 }
 
-/// Desktop defaults to Tabs, matching `TabLayout::Horizontal`; the Sidebar defaults to Recent.
+/// OpenWork starts with the Sidebar grouped by status, newest first within each group.
 impl Default for NavigationSettings {
     fn default() -> Self {
         Self {
-            mode: NavMode::Tabs,
+            mode: NavMode::Sessions,
             sidebar_sort: SidebarSort::Recent,
-            group_by: GroupBy::None,
+            group_by: GroupBy::Status,
             manual_group_by: ManualGroupBy::None,
             row_details: RowDetails::Compact,
             row_layout: None,
@@ -149,7 +149,7 @@ impl Default for NavigationSettings {
             show_count: true,
             row_actions: Vec::new(),
             hide_action: HideAction::Ask,
-            subagents: false,
+            subagents: true,
             archived: false,
             running_at_bottom: false,
         }
@@ -220,6 +220,7 @@ impl NavigationSettings {
             "rowActions": actions,
             "hideAction": self.hide_action.name(),
             "subagents": self.subagents,
+            "teamMembers": self.subagents,
         });
         if let Some(layout) = &self.row_layout {
             obj["rowLayout"] = layout.to_json();
@@ -253,7 +254,8 @@ impl NavigationSettings {
             row_layout: RowLayout::from_json(&v["rowLayout"]),
             row_actions: actions,
             hide_action: HideAction::parse(v["hideAction"].as_str()),
-            subagents: false,
+            // Older builds always persisted subagents=false, even on first use.
+            subagents: v["teamMembers"].as_bool().unwrap_or(d.subagents),
             archived: false,
             running_at_bottom: false,
         }
