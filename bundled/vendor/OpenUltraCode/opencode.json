@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "./.opencode/plugins/open-ultracode"
+    }
+  ],
+  "skills": [".opencode/skills"],
+  "permissions": [
+    { "action": "open_ultracode_configure_fusion", "resource": "*", "effect": "ask" }
+  ]
+}

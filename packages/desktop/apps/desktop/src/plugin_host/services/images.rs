@@ -109,10 +109,16 @@ impl binding::Service for ImagesHost {
         _ctx: &mut HostCtx<'_>,
         data: Vec<u8>,
     ) -> JsResult<Option<spec::ImageId>> {
+        let vm_id = Some(self.vmx.vm.get());
         with_app("Images.FromEncoded", |app| {
             let id = handed(
-                app.plugins.shared.images.borrow_mut().add(&self.vmx.half.id, &data, 0, 0),
+                app.plugins
+                    .shared
+                    .images
+                    .borrow_mut()
+                    .add_with_vm(&self.vmx.half.id, vm_id, &data, 0, 0),
             );
+            settle_headless_decode(app, id);
             Ok(id.map(spec::ImageId))
         })
     }
@@ -127,20 +133,7 @@ impl binding::Service for ImagesHost {
                     .borrow_mut()
                     .add_svg_with_vm(&self.vmx.half.id, vm_id, &svg),
             );
-            #[cfg(not(target_arch = "wasm32"))]
-            if crate::headless()
-                && !crate::realtime()
-                && let Some(raw_id) = id
-            {
-                let pending = app.plugins.shared.images.borrow().pending_decode(raw_id);
-                if let Some(img) = pending {
-                    let deadline = rune::time::now() + std::time::Duration::from_millis(2500);
-                    while !img.is_ready() && rune::time::now() < deadline {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
-                }
-                app.plugins.shared.images.borrow_mut().settle_decoded(raw_id);
-            }
+            settle_headless_decode(app, id);
             Ok(id.map(spec::ImageId))
         })
     }
@@ -278,6 +271,26 @@ pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
 fn handed(id: u32) -> Option<u32> {
     (id != 0).then_some(id)
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn settle_headless_decode(app: &App, id: Option<u32>) {
+    if crate::headless()
+        && !crate::realtime()
+        && let Some(raw_id) = id
+    {
+        let pending = app.plugins.shared.images.borrow().pending_decode(raw_id);
+        if let Some(img) = pending {
+            let deadline = rune::time::now() + std::time::Duration::from_millis(2500);
+            while !img.is_ready() && rune::time::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        app.plugins.shared.images.borrow_mut().settle_decoded(raw_id);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn settle_headless_decode(_app: &App, _id: Option<u32>) {}
 
 fn non_neg_u32_f64(n: f64, arg: usize) -> JsResult<u32> {
     if !n.is_finite() || n < 0.0 {

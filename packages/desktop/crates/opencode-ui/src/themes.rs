@@ -18,8 +18,10 @@ use serde_json::{Map, Value};
 #[cfg(not(target_arch = "wasm32"))]
 const THEMES: &str = include_str!("../../../apps/desktop/assets/themes.json");
 
-/// Desktop's id for its default theme.
+/// Desktop's id for its base overlay theme (index 0).
 pub const DEFAULT: &str = "oc-2";
+/// S’more OpenWork's default selected theme id on fresh profiles.
+pub const DEFAULT_PREF: &str = "smore";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ThemeSource {
@@ -207,8 +209,10 @@ fn desktop() -> &'static [Arc<Info>] {
         }
         let asset = |json| Tokens::Asset { json, read: RwLock::new(None) };
         let default = list.iter().find(|(h, _)| h.id == DEFAULT).map_or_else(|| Tokens::Given(Default::default()), |(_, json)| asset(*json));
+        let smore = list.iter().find(|(h, _)| h.id == DEFAULT_PREF).map(|(h, json)| Arc::new(Info { id: h.id.clone(), name: h.name.clone(), source: ThemeSource::Bundled, tokens: asset(*json) }));
         std::iter::once(Arc::new(Info { id: DEFAULT.into(), name: "OpenCode".into(), source: ThemeSource::Bundled, tokens: default }))
-            .chain(list.into_iter().filter(|(h, _)| h.id != DEFAULT).map(|(h, json)| Arc::new(Info { id: h.id, name: h.name, source: ThemeSource::Bundled, tokens: asset(json) })))
+            .chain(smore)
+            .chain(list.into_iter().filter(|(h, _)| h.id != DEFAULT && h.id != DEFAULT_PREF).map(|(h, json)| Arc::new(Info { id: h.id, name: h.name, source: ThemeSource::Bundled, tokens: asset(json) })))
             .collect()
     })
 }
@@ -415,7 +419,7 @@ pub fn index(id: &str) -> usize {
 }
 
 thread_local! {
-    static ACTIVE: Cell<usize> = const { Cell::new(0) };
+    static ACTIVE: Cell<usize> = const { Cell::new(1) };
     static REST_HOOK: Cell<bool> = const { Cell::new(false) };
 }
 

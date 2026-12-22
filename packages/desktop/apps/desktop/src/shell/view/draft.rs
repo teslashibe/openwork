@@ -92,6 +92,60 @@ fn draft_heading() -> El {
         .label_static(opencode_i18n::t!("command.session.new"))
 }
 
+static SMORE_FLAME: rune::Icon = rune::Icon {
+    name: "smore-draft-flame",
+    view: 24.0,
+    body: r#"<path d="M12 1.5C15.5 7.4 19 10.6 19 15.8A7 7 0 1 1 5 15.8C5 10.6 8.5 7.4 12 1.5Z" fill="currentColor"/>"#,
+};
+
+fn smore_draft_hero(s: &App, p: &Pal) -> El {
+    let dir_name = s
+        .draft_project()
+        .map(|proj| {
+            if !proj.name.trim().is_empty() {
+                return proj.name.clone();
+            }
+            let trimmed = proj.directory.trim_end_matches(['/', '\\']);
+            std::path::Path::new(trimmed)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or("OpenWork")
+                .to_owned()
+        })
+        .or_else(|| {
+            let def = s.default_dir.trim_end_matches(['/', '\\']);
+            (!def.is_empty())
+                .then(|| {
+                    std::path::Path::new(def)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                })
+                .flatten()
+        })
+        .unwrap_or_else(|| "OpenWork".to_owned());
+    let flame_color = rune::color::hex("#FF6A2B").unwrap_or(p.bg_accent);
+    let flame = rune::icon(&SMORE_FLAME, 32.0).color(flame_color).key("smore-draft-flame");
+    col()
+        .key("smore-draft-hero")
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .child(flame)
+        .child(
+            rune::text(format!("New session in {dir_name}"))
+                .font(rune::TextStyle::new(15.0, 530.0).lh(22.0))
+                .color(p.text),
+        )
+        .child(
+            rune::text("Ask for anything you’d do with the files in this folder")
+                .font(rune::TextStyle::new(13.0, 400.0).lh(20.0))
+                .color(p.muted),
+        )
+}
+
 /// The new-session page, as Desktop's `new-session/view.tsx`: the wordmark about a quarter of
 /// the way down, the composer 32 below it with where the session will start under that, and the
 /// wordmark's Easter egg (`egg`) about them while it's out.
@@ -196,11 +250,16 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         _ => Vec::new(),
     };
     let after = crate::plugin_host::draft_composer_after_slots(s, p);
+    let hero = if egg {
+        crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark)
+    } else {
+        smore_draft_hero(s, p)
+    };
     let content = col()
         .key("draft-content")
         .w_full()
         .max_w(880.0)
-        .child(crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark))
+        .child(hero)
         .children((!draft_pills.is_empty()).then(|| {
             row().key("activity-lane").w_full().mt(16.0).mb(-24.0).gap(6.0).center_y().children(draft_pills)
         }))

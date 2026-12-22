@@ -1,0 +1,10 @@
+{
+  "name": "smore-sessions",
+  "version": "0.1.0",
+  "description": "Manual OpenCode session sharing through a private repository you choose",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./index.ts"
+  }
+}

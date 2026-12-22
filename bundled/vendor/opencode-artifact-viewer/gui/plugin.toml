@@ -1,0 +1,16 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "artifact-viewer"
+name = "Artifacts"
+version = "0.2.0"
+contract = "1.22"
+description = "Claude Desktop-style artifact sidebar, live HTML/Markdown/Code viewer, inline editor, comments, and two-way Claude sync"
+entry = "init.js"
+capabilities = ["server-write", "workspace-write", "embeds"]
+
+[[stores]]
+name = "preferences"
+scope = "global"
+
+[[stores]]
+name = "comments"
+scope = "session"

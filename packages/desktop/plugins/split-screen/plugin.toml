@@ -1,0 +1,24 @@
+#:schema ../plugin.schema.json
+id = "split-screen"
+name = "Split Screen"
+version = "0.3.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Open another chat on the right or arrange sessions in columns, rows or quadrants"
+capabilities = ["server-write"]
+
+[[stores]]
+name = "split-state"
+scope = "session"
+
+[[stores]]
+name = "watched-side"
+scope = "session"
+
+[[stores]]
+name = "watched-bottom"
+scope = "session"
+
+[[stores]]
+name = "sidebar-open"
+scope = "session"

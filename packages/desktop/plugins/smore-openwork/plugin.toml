@@ -1,0 +1,45 @@
+#:schema ../plugin.schema.json
+id = "smore-openwork"
+name = "S’more OpenWork"
+version = "0.0.1"
+contract = "1.22"
+description = "The theme, the welcome screen, set-up and the S’more cloud link"
+capabilities = [
+  "network",
+  "process",
+  "embeds",
+  "server-write",
+  "server-rpc",
+  "workspace-write",
+  "clipboard-read",
+  "secrets",
+]
+
+[[stores]]
+name = "onboarding"
+scope = "global"
+
+[[stores]]
+name = "squad"
+scope = "global"
+
+[[settings_search]]
+id = "smore-squad-lead"
+page = "squad"
+title = "Lead model"
+description = "Plans the work and checks what comes back"
+keywords = "squad lead coordinator ultracode team"
+
+[[settings_search]]
+id = "smore-squad-count"
+page = "squad"
+title = "Team members (agents)"
+description = "How many work at once"
+keywords = "squad team members count parallel subagents"
+
+[[settings_search]]
+id = "smore-squad-crew"
+page = "squad"
+title = "Team member model"
+description = "The model every team member runs on"
+keywords = "squad team member worker model"

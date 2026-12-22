@@ -65,37 +65,37 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # Squirrel.framework ShipIt relaunch shim for the one-time Electron -> Rune cutover.
 case "$OPENCODE_RUNE_BUILD_CHANNEL" in
   stable)
-    PRODUCT_NAME=OpenCode
-    DEFAULT_EXE_NAME=OpenCode
-    DEFAULT_BUNDLE_ID=ai.opencode.desktop
-    DEFAULT_URL_SCHEME=opencode
+    PRODUCT_NAME="S'more OpenWork"
+    DEFAULT_EXE_NAME=OpenWork
+    DEFAULT_BUNDLE_ID=com.makesmores.openwork
+    DEFAULT_URL_SCHEME=openwork
     ICON_DIR=$ROOT/apps/desktop/assets/icon-prod
-    DEFAULT_SQUIRREL_BRIDGE=1
+    DEFAULT_SQUIRREL_BRIDGE=0
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   dev)
-    PRODUCT_NAME="OpenCode Dev"
-    DEFAULT_EXE_NAME="OpenCode Dev"
-    DEFAULT_BUNDLE_ID=ai.opencode.desktop.dev
-    DEFAULT_URL_SCHEME=opencode
+    PRODUCT_NAME="S'more OpenWork Dev"
+    DEFAULT_EXE_NAME="OpenWork Dev"
+    DEFAULT_BUNDLE_ID=com.makesmores.openwork.dev
+    DEFAULT_URL_SCHEME=openwork
     ICON_DIR=$ROOT/apps/desktop/assets/icon-dev
-    DEFAULT_SQUIRREL_BRIDGE=1
-    DEFAULT_LEGACY_MACOS_TRAMPOLINE=1
+    DEFAULT_SQUIRREL_BRIDGE=0
+    DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   beta)
-    PRODUCT_NAME="OpenCode (Rune) Beta"
+    PRODUCT_NAME="S'more OpenWork Beta"
     DEFAULT_EXE_NAME=opencode-desktop
-    DEFAULT_BUNDLE_ID=anomaly.opencode-rune.beta
-    DEFAULT_URL_SCHEME=opencode-rune-beta
+    DEFAULT_BUNDLE_ID=com.makesmores.openwork.beta
+    DEFAULT_URL_SCHEME=openwork-beta
     ICON_DIR=$ROOT/apps/desktop/assets
     DEFAULT_SQUIRREL_BRIDGE=0
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   *)
-    PRODUCT_NAME="OpenCode Dev"
+    PRODUCT_NAME="S'more OpenWork Dev"
     DEFAULT_EXE_NAME=opencode-desktop
-    DEFAULT_BUNDLE_ID=ai.opencode.desktop.local
-    DEFAULT_URL_SCHEME=opencode-local
+    DEFAULT_BUNDLE_ID=com.makesmores.openwork.local
+    DEFAULT_URL_SCHEME=openwork-local
     ICON_DIR=$ROOT/apps/desktop/assets/icon-dev
     DEFAULT_SQUIRREL_BRIDGE=0
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
@@ -710,6 +710,10 @@ cp -R "$(dirname "$BIN")/i18n" "$APP/Contents/Resources/i18n"
 ls "$APP/Contents/Resources/i18n"/*.spans > /dev/null || { echo "no language files in $(dirname "$BIN")/i18n" >&2; exit 1; }
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
+if [ -d "$ROOT/../../bundled" ]; then
+  rm -rf "$APP/Contents/Resources/openwork-bundled"
+  cp -R "$ROOT/../../bundled" "$APP/Contents/Resources/openwork-bundled"
+fi
 
 ESC_NAME=$(xml_escape "$APP_NAME")
 ESC_PRODUCT=$(xml_escape "$PRODUCT_NAME")

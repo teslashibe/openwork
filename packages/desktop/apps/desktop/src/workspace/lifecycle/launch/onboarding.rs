@@ -159,6 +159,12 @@ fn persist_complete() {
     crate::storage::set_json(SETTINGS_NS, COMPLETE_KEY, &serde_json::Value::Bool(true));
 }
 
+/// Marks first-launch onboarding completed once the S'more OpenWork Set-up dialog finishes Step 4.
+pub(crate) fn complete_from_plugin() {
+    for _ in dispatch(Event::SyncedComplete) {}
+    persist_complete();
+}
+
 /// Initializes the process-wide onboarding machine at launch from `opencode.settings` before
 /// `windowIds` is written (`packages/desktop/src/main/lifecycle/onboarding.ts:24-48`).
 ///
@@ -221,7 +227,12 @@ pub(crate) fn eligible_for_onboarding(s: &App) -> bool {
 }
 
 /// Real-time harness windows exercise the same first-launch splash as native windows.
+/// When the `smore-openwork` built-in plugin is active, its `window.overlay` Welcome screen
+/// replaces the stock OpenCode outline wordmark splash.
 pub(crate) fn eligible_for_splash(s: &App) -> bool {
+    if !crate::flag("--no-plugins") {
+        return false;
+    }
     (!crate::headless() || crate::realtime()) && eligible_for_onboarding(s)
 }
 
@@ -323,7 +334,13 @@ pub(crate) fn first_launch(s: &mut App, tx: &mut Tx) {
             PendingWait::Settled => {}
         }
     }
-    let should_trigger = on_empty_home && only_sidecar;
+    let should_trigger = on_empty_home && only_sidecar && crate::flag("--no-plugins");
+    if on_empty_home && only_sidecar && !crate::flag("--no-plugins") {
+        // S'more OpenWork's built-in plugin owns the Welcome screen and 4-step Set-up flow;
+        // reveal immediately and keep `firstLaunchOnboardingComplete = false` until Step 4 finishes.
+        crate::view::splash::reveal_now(s, tx);
+        return;
+    }
     let directory = if should_trigger {
         let Some(dir) = documents_dir().map(|d| d.join(opencode_i18n::t!("desktop.onboarding.defaultProject"))) else {
             crate::view::splash::reveal_now(s, tx);

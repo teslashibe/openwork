@@ -309,7 +309,7 @@ pub fn scan_roots() -> Vec<(Tier, PathBuf)> {
         }
         if let Some(cfg_dir) = std::env::var_os("OPENCODE_CONFIG_DIR").filter(|v| !v.is_empty()) {
             push(Tier::User, PathBuf::from(cfg_dir).join("plugins"));
-        } else {
+        } else if !crate::dirs::rooted() {
             let home = (env.home_dir)();
             if !home.is_empty() {
                 push(Tier::User, PathBuf::from(home).join(".config").join("opencode").join("plugins"));
@@ -339,6 +339,9 @@ pub fn folders() -> Vec<Found> {
                     }
                 }
                 if !seen_ids.insert(item.manifest.id.clone()) {
+                    continue;
+                }
+                if item.tier == Tier::User && builtin_by_id(&item.manifest.id).is_some() {
                     continue;
                 }
                 if item.tier.needs_trust() {

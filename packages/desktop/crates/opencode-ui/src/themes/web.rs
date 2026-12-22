@@ -23,6 +23,7 @@ const DEFAULT_OC2_JSON: &str = r##"{"id":"oc-2","name":"OpenCode","light":{"text
 /// Bundled non-default theme `(id, name)` headers in `themes.json` picker order so saved theme
 /// preferences and the Appearance picker render immediately while tokens stay unloaded.
 const BUNDLED_HEADERS: &[(&str, &str)] = &[
+    ("smore", "S’more"),
     ("alabaster", "Alabaster"),
     ("amoled", "AMOLED"),
     ("aura", "Aura"),

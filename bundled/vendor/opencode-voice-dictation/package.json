@@ -1,0 +1,69 @@
+{
+  "name": "opencode-voice-dictation",
+  "version": "0.26.0",
+  "description": "Live voice dictation and read-aloud for OpenCode Desktop and TUI",
+  "license": "MIT",
+  "author": "Fran Carlos <francarlos803@gmail.com>",
+  "homepage": "https://github.com/teslashibe/opencode-voice-dictation#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/teslashibe/opencode-voice-dictation.git"
+  },
+  "bugs": {
+    "url": "https://github.com/evious/opencode-voice-dictation/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "tui",
+    "terminal",
+    "voice",
+    "dictation",
+    "speech-to-text",
+    "text-to-speech",
+    "windows",
+    "linux",
+    "whisper.cpp",
+    "offline"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./gui-experimental": "./gui/plugin.toml",
+    "./rpc": "./src/rpc.ts",
+    "./tui": "./src/tui.ts"
+  },
+  "files": [
+    "src",
+    "gui",
+    "FORK.md",
+    "README.md",
+    "LICENSE",
+    "docs"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "^2.6.1",
+    "msedge-tts": "^2.1.1",
+    "transcribe-cpp": "^0.5.2"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.1",
+    "@opentui/solid": ">=0.8.1",
+    "solid-js": ">=1.9.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node test/speech-text.cjs && node test/windows-dictation.cjs && node test/languages.cjs && node test/gui.cjs && node test/system-locale.cjs && node test/terms.cjs && node test/nemotron.cjs && node test/tui.cjs && node test/tui-linux.cjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p gui/tsconfig.json",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@opentui/core": "^0.8.1",
+    "@opentui/solid": "^0.8.1",
+    "@types/node": "^24.0.0",
+    "solid-js": "^1.9.17",
+    "typescript": "^5.9.0"
+  }
+}

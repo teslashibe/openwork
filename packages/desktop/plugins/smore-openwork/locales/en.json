@@ -1,0 +1,11 @@
+{
+  "welcome.title": "Welcome to S’more OpenWork",
+  "welcome.subtitle": "The desktop app is free, no card needed",
+  "welcome.startFree": "Get started for free",
+  "welcome.signIn": "Sign in",
+  "welcome.skip": "Skip for now",
+  "titlebar.cloud": "S’more cloud",
+  "titlebar.signIn": "Sign in",
+  "command.setup": "S’more OpenWork: Run set-up",
+  "command.squad": "S’more OpenWork: Configure squad"
+}

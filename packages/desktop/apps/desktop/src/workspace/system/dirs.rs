@@ -30,8 +30,8 @@ use rune::dirs::AppDirs;
 
 use crate::App;
 
-const APP_ID: &str = "rune-opencode";
-const DEBUG_APP_ID: &str = "rune-opencode.debug";
+const APP_ID: &str = "smore-openwork";
+const DEBUG_APP_ID: &str = "smore-openwork.debug";
 
 /// The app's folders, for code that removes them (`install`).
 pub(crate) fn app() -> Option<&'static AppDirs> {
@@ -138,12 +138,12 @@ pub fn updates() -> Option<PathBuf> {
 pub fn official() -> Vec<PathBuf> {
     let Some(app) = app() else { return Vec::new() };
     let names: &[&str] = if app.is_rooted() || cfg!(debug_assertions) {
-        &["ai.opencode.desktop.dev", "ai.opencode.desktop"]
+        &["com.makesmores.openwork.dev", "com.makesmores.openwork"]
     } else {
         match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-            Some("stable") => &["ai.opencode.desktop"],
-            Some("beta") => &["ai.opencode.desktop.beta"],
-            _ => &["ai.opencode.desktop.dev", "ai.opencode.desktop"],
+            Some("stable") => &["com.makesmores.openwork"],
+            Some("beta") => &["com.makesmores.openwork.beta"],
+            _ => &["com.makesmores.openwork.dev", "com.makesmores.openwork"],
         }
     };
     names.iter().map(|n| app.sibling(n).config().to_owned()).collect()
