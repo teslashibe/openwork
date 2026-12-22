@@ -2,7 +2,7 @@
 
 S’more OpenWork adds a first-run setup guide, the Field Guide theme and team tools to OpenCode for macOS (`anomalyco/opencode` `v2.6.6`)
 
-The desktop app is free. Select **Skip for now** to use it without a S’more account. You can connect your own provider or choose **Set up later**. S’more cloud plans and model credits are optional.
+The desktop app is free. Select **No sign in** to use it without a S’more account. You can connect your own provider or choose **Set up later**. S’more cloud plans and model credits are optional.
 
 ## Navigation and appearance
 
@@ -44,6 +44,7 @@ cd packages/desktop
 bash scripts/guardrails.sh
 bun check --no-script -p plugins/tsconfig.json
 
+OPENCODE_CLI_VERSION=2.6.6 \
 OPENCODE_RUNE_VERSION=0.0.4 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
