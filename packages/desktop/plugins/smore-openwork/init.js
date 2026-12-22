@@ -1030,7 +1030,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                             }),
                                             ui.button({
                                                 key: "welcome-skip",
-                                                text: "Skip for now",
+                                                text: "No sign in",
                                                 variant: "ghost",
                                                 w: "full",
                                                 onPress: view.Handler(() => {
