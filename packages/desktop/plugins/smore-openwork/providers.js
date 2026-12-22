@@ -3,6 +3,7 @@
 
 const PRIMARY_ACCOUNTS = [
     { key: "venice", serverId: "venice", init: "V", name: "Venice", line: "Private, open-weight models" },
+    { key: "or", serverId: "openrouter", init: "OR", name: "OpenRouter", line: "Free models with a free account" },
     { key: "anti", serverId: "google-agy", init: "AG", name: "Antigravity", line: "Sign in through your browser" },
     { key: "gpt", serverId: "openai", init: "CG", name: "ChatGPT", line: "Sign in with ChatGPT, also runs Codex" },
     { key: "claude", serverId: "claude-agent", init: "CL", name: "Claude", line: "Uses the Claude sign-in already on this Mac" },
@@ -10,7 +11,6 @@ const PRIMARY_ACCOUNTS = [
 
 const MORE_ACCOUNTS = [
     { key: "ali", serverId: "bailian-token-plan", init: "AM", name: "Alibaba Model Studio", line: "API key" },
-    { key: "or", serverId: "openrouter", init: "OR", name: "OpenRouter", line: "API key" },
     { key: "ollama", serverId: "ollama", init: "OL", name: "Ollama", line: "Runs on this Mac" },
     { key: "lm", serverId: "lmstudio", init: "LM", name: "LM Studio", line: "Runs on this Mac" },
     { key: "own", serverId: "custom", init: "KY", name: "Your own API key", line: "Any other provider" },
@@ -82,7 +82,8 @@ const FLOWS = {
         name: "OpenRouter",
         kind: "key",
         line: "Paste a key from OpenRouter",
-        status: "Make a key in your OpenRouter settings, then paste it below",
+        status: "Make a free key in your OpenRouter settings, then paste it below",
+        free: true,
         site: "Open OpenRouter",
         siteUrl: "https://openrouter.ai/keys",
         keyLabel: "OpenRouter API key",
@@ -119,6 +120,25 @@ const FLOWS = {
         cta: "Connect",
     },
 };
+
+// OpenRouter's free models that can call tools (openrouter.ai/api/v1/models, read 2026-12-21:
+// price 0 for prompt and completion). Its free router comes first and only ever hands a
+// request to another free model; the rest go by context size.
+const OPENROUTER_FREE_MODELS = [
+    ["openrouter/free", "Free Models Router", "OpenRouter, 200K context"],
+    ["prime-intellect/intellect-4:free", "INTELLECT-4", "Prime Intellect, 1M context"],
+    ["z-ai/glm-5.3:free", "GLM 5.3", "Z.ai, 1M context"],
+    ["nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra", "NVIDIA, 1M context"],
+    ["nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL", "NVIDIA, 1M context"],
+    ["nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning", "NVIDIA, 1M context"],
+    ["scaledown/toolcall:free", "ScaleDown Toolcall", "ScaleDown, 1M context"],
+    ["recursive/flint-v1.1:free", "Flint 1.1", "Recursive, 262K context"],
+    ["google/gemma-4-31b-it:free", "Gemma 4 31B", "Google, 262K context"],
+    ["google/gemma-4-26b-a4b-it:free", "Gemma 4 26B A4B", "Google, 262K context"],
+    ["liquid/lfm-3-1.7b:free", "LFM3 1.7B", "LiquidAI, 262K context"],
+    ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Nemotron 3 Nano Omni", "NVIDIA, 256K context"],
+    ["scaledown/toolcall-fast:free", "ScaleDown Toolcall Fast", "ScaleDown, 100K context"],
+];
 
 const BAILIAN_MODELS = [
     ["auto", "Auto"],
@@ -584,6 +604,7 @@ module.exports = {
     REGIONS,
     FLOWS,
     BAILIAN_MODELS,
+    OPENROUTER_FREE_MODELS,
     probeLocalServerAsync,
     saveProviderKeyAsync,
     saveLocalProviderAsync,

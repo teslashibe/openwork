@@ -1,7 +1,7 @@
 #:schema ../plugin.schema.json
 id = "smore-openwork"
 name = "S’more OpenWork"
-version = "0.0.1"
+version = "0.0.2"
 contract = "1.22"
 description = "The theme, the welcome screen, set-up and the S’more cloud link"
 capabilities = [
@@ -13,6 +13,7 @@ capabilities = [
   "workspace-write",
   "clipboard-read",
   "secrets",
+  "shaders",
 ]
 
 [[stores]]

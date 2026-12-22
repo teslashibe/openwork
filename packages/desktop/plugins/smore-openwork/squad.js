@@ -42,9 +42,7 @@ const CURATED_MODELS = {
         { id: "bailian-token-plan/deepseek-v4-pro-0813", label: "DeepSeek V4 Pro 0813 (Alibaba Model Studio)" },
         { id: "bailian-token-plan/glm-5.4", label: "GLM-5.4 (Alibaba Model Studio)" },
     ],
-    or: [
-        { id: "openrouter/auto", label: "Auto Router (OpenRouter)" },
-    ],
+    or: providers.OPENROUTER_FREE_MODELS.map((m) => ({ id: `openrouter/${m[0]}`, label: `${m[1]} (OpenRouter, free)` })),
     ollama: [
         { id: "ollama/default", label: "Local model (Ollama)" },
     ],

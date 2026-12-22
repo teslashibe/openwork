@@ -9,10 +9,11 @@
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 const theme = require("./theme");
-const campArt = require("./camp_art");
+const { create: createCampScene } = require("./camp_scene");
 const parts = require("./parts");
 const migration = require("./migration");
 const providers = require("./providers");
+const smoreAuth = require("./auth");
 const squad = require("./squad");
 
 const DEFAULT_ONBOARDING = {
@@ -69,26 +70,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const Tabs = ctx.GetService("Tabs");
     const Toast = ctx.GetService("Toast");
     const App = ctx.GetService("App");
-    const Images = ctx.GetService("Images");
 
-    const campImages = { light: null, dark: null };
-    function getCampImageState(isDark) {
-        const slot = isDark ? "dark" : "light";
-        const existing = campImages[slot];
-        if (existing) {
-            const st = Images.State(existing);
-            if (st && st.status !== "failed") {
-                return { id: existing, status: st.status };
-            }
-            campImages[slot] = null;
-        }
-        const created = Images.FromEncoded(campArt.getBytes(isDark));
-        if (created) {
-            campImages[slot] = created;
-            const st = Images.State(created);
-            return { id: created, status: st ? st.status : "loading" };
-        }
-        return { id: null, status: "none" };
+    // The moving camp scene (camp_scene.js): `campScene(view, { placement })` is the node, and its status goes in a Memo version.
+    const campScene = createCampScene(ctx);
+    function getCampImageState(view) {
+        return campScene.state(view);
     }
 
     const onboardingStore = Store.Value("onboarding", DEFAULT_ONBOARDING);
@@ -106,12 +92,18 @@ module.exports = plugin.defineWindow((ctx) => {
     const ownUrlEditor = ctx.CreateEditor("");
     const ownKeyEditor = ctx.CreateEditor("");
     const repoUrlEditor = ctx.CreateEditor("");
+    const authSecondEditor = ctx.CreateEditor("");
 
     // Ephemeral UI state for the Welcome & Set-up wizard.
     const uiState = {
         welcomeAuth: null, // null | "signup" | "signin"
-        authStep: "email", // "email" | "code"
+        // The sign-in form: which page shows, and whether a request is out.
+        authStep: "email", // "email" | "code" | "second" | "setup"
+        authBusy: false,
         authError: "",
+        authEmail: "",
+        authCool: 0, // seconds until the code can be sent again
+        authBackup: false, // the second step takes a backup code
         step: "bring", // "bring" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
         prov: "anti",
         moreOpen: false,
@@ -141,6 +133,7 @@ module.exports = plugin.defineWindow((ctx) => {
     let oauthPollHandle = null;
     let bringTickHandle = null;
     let autoDialogScheduled = false;
+    let authCoolHandle = null;
 
     function stopTimers() {
         if (oauthPollHandle != null) {
@@ -156,6 +149,10 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.Disposing.Connect(() => {
         disposed = true;
         stopTimers();
+        if (authCoolHandle != null) {
+            task.cancel(authCoolHandle);
+            authCoolHandle = null;
+        }
     });
 
     function readOnboarding() {
@@ -215,17 +212,54 @@ module.exports = plugin.defineWindow((ctx) => {
             await providers.seedOpenWorkDefaultsAsync(Process);
         });
     }
+
+    // The S’more account on this Mac. The session is in the keychain; the store only remembers
+    // whose it is, so it is checked against the server at launch.
+    const session = smoreAuth.create(
+        { Http, Secrets },
+        App && typeof App.Arg === "function" ? App.Arg("openwork-auth-origin") : "",
+    );
+    if (!forcedScreen) {
+        task.spawn(async () => {
+            const who = await session.account();
+            if (disposed) return;
+            const st = readOnboarding();
+            if (who.ok && (st.account !== "in" || st.email !== who.email)) {
+                updateOnboarding({ account: "in", email: who.email, name: who.name || st.name || "" });
+            } else if (!who.ok && who.reason === "signed_out" && st.account === "in") {
+                updateOnboarding({ account: "none", email: "" });
+            }
+        });
+    }
     if (forcedScreen && !uiState.forcedScreenApplied) {
         uiState.forcedScreenApplied = true;
         uiState.scanned = true;
         uiState.claudeAuth = { found: true, email: "dana@larkfield.example" };
         if (forcedScreen === "welcome") {
             updateOnboarding({ stage: "welcome", account: "none" });
-        } else if (forcedScreen === "signup" || forcedScreen === "signin" || forcedScreen === "signin-code") {
+        } else if (forcedScreen.startsWith("signup") || forcedScreen.startsWith("signin")) {
             updateOnboarding({ stage: "welcome", account: "none" });
-            uiState.welcomeAuth = forcedScreen === "signup" ? "signup" : "signin";
-            uiState.authStep = forcedScreen === "signin-code" ? "code" : "email";
+            uiState.welcomeAuth = forcedScreen.startsWith("signup") ? "signup" : "signin";
+            uiState.authEmail = "dana@larkfield.example";
             authEmailEditor.SetText("dana@larkfield.example");
+            if (uiState.welcomeAuth === "signup") {
+                authNameEditor.SetText("Dana Kim");
+            }
+            if (forcedScreen.endsWith("-code")) {
+                uiState.authStep = "code";
+                uiState.authCool = 30;
+                authCodeEditor.SetText("482");
+            } else if (forcedScreen === "signin-second" || forcedScreen === "signin-wrong") {
+                uiState.authStep = "second";
+                if (forcedScreen === "signin-wrong") {
+                    uiState.authError = smoreAuth.messageFor({ reason: "code_wrong", attemptsLeft: 4 });
+                }
+            } else if (forcedScreen === "signin-backup") {
+                uiState.authStep = "second";
+                uiState.authBackup = true;
+            } else if (forcedScreen === "signin-setup") {
+                uiState.authStep = "setup";
+            }
         } else if (forcedScreen === "done" || forcedScreen === "done-no-account") {
             const noAcct = forcedScreen === "done-no-account";
             updateOnboarding({
@@ -415,9 +449,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (st.account === "in") {
             System.OpenExternal("https://app.makesmores.com");
         } else {
-            uiState.welcomeAuth = "signin";
-            uiState.authStep = "email";
-            uiState.authError = "";
+            startAuth("signin");
             Dialog.Open("signin");
         }
     }
@@ -470,125 +502,304 @@ module.exports = plugin.defineWindow((ctx) => {
         titlebarItem.Refresh();
     });
 
-    // Shared S’more email + 6-digit code form (`DesktopSignUp.dc.html`, `DesktopSignIn.dc.html`).
-    function renderSmoreAuthFields(view, mode, onSignedIn, onCancel) {
-        const isSignup = mode === "signup";
-        const heading = uiState.authStep === "code"
-            ? "Check your email"
-            : isSignup
-                ? "Get started for free"
-                : "Sign in to S’more";
-        const subline = uiState.authStep === "code"
-            ? `We sent a code to ${authEmailEditor.Text().trim() || "your email"}`
-            : "To use S’more OpenWork on this Mac";
+    // S’more sign-in, in the app (`DesktopSignUp.dc.html`, `DesktopSignIn.dc.html`): the email,
+    // the emailed code, then the account's second step when it has one. `auth.js` talks to
+    // S’more; this only moves between pages and shows what came back.
+    function startAuth(mode) {
+        uiState.welcomeAuth = mode;
+        uiState.authStep = "email";
+        uiState.authBusy = false;
+        uiState.authError = "";
+        uiState.authBackup = false;
+        authCodeEditor.SetText("");
+        authSecondEditor.SetText("");
+        session.forgetSignIn();
+        bump();
+    }
 
-        const sendCode = view.Handler(() => {
-            const email = authEmailEditor.Text().trim();
-            if (!email || !email.includes("@")) {
-                uiState.authError = "Enter a valid work email";
-                bump();
+    function tickAuthCool() {
+        if (authCoolHandle != null) {
+            task.cancel(authCoolHandle);
+            authCoolHandle = null;
+        }
+        if (disposed || uiState.authCool <= 0) return;
+        authCoolHandle = task.delay(1, () => {
+            authCoolHandle = null;
+            uiState.authCool = Math.max(0, uiState.authCool - 1);
+            bump();
+            tickAuthCool();
+        });
+    }
+
+    function authFailed(result) {
+        uiState.authBusy = false;
+        uiState.authError = smoreAuth.messageFor(result);
+        if (result.reason === "start_again") {
+            uiState.authStep = "email";
+            uiState.authBackup = false;
+        }
+        bump();
+    }
+
+    function authSendCode(mode) {
+        if (uiState.authBusy) return;
+        const email = authEmailEditor.Text().trim();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+            uiState.authError = smoreAuth.messageFor({ reason: "email" });
+            bump();
+            return;
+        }
+        uiState.authBusy = true;
+        uiState.authError = "";
+        bump();
+        task.spawn(async () => {
+            const result = await session.sendCode(email, mode);
+            if (disposed) return;
+            if (!result.ok) {
+                authFailed(result);
                 return;
             }
-            uiState.authError = "";
+            uiState.authBusy = false;
+            uiState.authEmail = email;
             uiState.authStep = "code";
+            uiState.authCool = result.resendAfter;
             authCodeEditor.SetText("");
             bump();
+            tickAuthCool();
         });
+    }
 
-        const verifyCode = view.Handler(() => {
-            const code = authCodeEditor.Text().trim();
-            if (code.length < 4) {
-                uiState.authError = "Enter your six-digit code";
-                bump();
+    async function authFinish(onSignedIn) {
+        const who = await session.account();
+        if (disposed) return;
+        const email = who.ok ? who.email : uiState.authEmail;
+        const name = who.ok && who.name ? who.name : authNameEditor.Text().trim();
+        uiState.welcomeAuth = null;
+        uiState.authStep = "email";
+        uiState.authBusy = false;
+        uiState.authError = "";
+        uiState.authCool = 0;
+        authCodeEditor.SetText("");
+        authSecondEditor.SetText("");
+        updateOnboarding({ account: "in", email, name });
+        onSignedIn();
+    }
+
+    function authVerify(mode, onSignedIn) {
+        if (uiState.authBusy) return;
+        const code = authCodeEditor.Text().replace(/\D/g, "");
+        if (code.length !== 6) {
+            uiState.authError = "Enter the six-digit code from the email";
+            bump();
+            return;
+        }
+        uiState.authBusy = true;
+        uiState.authError = "";
+        bump();
+        task.spawn(async () => {
+            const zone = typeof Intl === "object" && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
+            const result = await session.verifyCode(uiState.authEmail, code, {
+                mode,
+                name: mode === "signup" ? authNameEditor.Text().trim() : "",
+                timeZone: zone || "",
+            });
+            if (disposed) return;
+            authCodeEditor.SetText("");
+            if (!result.ok) {
+                authFailed(result);
                 return;
             }
-            const email = authEmailEditor.Text().trim();
-            const name = authNameEditor.Text().trim();
-            uiState.authError = "";
-            uiState.welcomeAuth = null;
-            uiState.authStep = "email";
-            updateOnboarding({ account: "in", email, name });
-            onSignedIn();
+            if (result.next === "done") {
+                await authFinish(onSignedIn);
+                return;
+            }
+            uiState.authBusy = false;
+            uiState.authStep = result.next === "two_step" ? "second" : "setup";
+            uiState.authBackup = false;
+            authSecondEditor.SetText("");
+            bump();
         });
+    }
 
-        return ui.col({ w: "full", gap: 16 }, [
+    function authSecond(onSignedIn) {
+        if (uiState.authBusy) return;
+        const typed = authSecondEditor.Text().trim();
+        const complete = uiState.authBackup
+            ? typed.replace(/[\s-]/g, "").length >= 8
+            : typed.replace(/\D/g, "").length === 6;
+        if (!complete) {
+            uiState.authError = uiState.authBackup
+                ? "Enter one of your backup codes"
+                : "Enter the six-digit code from your authenticator app";
+            bump();
+            return;
+        }
+        uiState.authBusy = true;
+        uiState.authError = "";
+        bump();
+        task.spawn(async () => {
+            const result = await session.secondStep(typed, uiState.authBackup);
+            if (disposed) return;
+            authSecondEditor.SetText("");
+            if (!result.ok) {
+                authFailed(result);
+                return;
+            }
+            await authFinish(onSignedIn);
+        });
+    }
+
+    // "Email" and "Step 1 of 3" over one bar per step, the bars filled up to the current step.
+    function renderAuthProgress(mode) {
+        const names = mode === "signup" ? ["Email", "Email code"] : ["Email", "Email code", "Second step"];
+        const at = uiState.authStep === "email" ? 0 : uiState.authStep === "code" ? 1 : 2;
+        return ui.col({ key: "smore-auth-progress", w: "full", gap: 8, role: "group", label: "Sign-in steps" }, [
+            ui.row({ w: "full", align: "center" }, [
+                ui.text(names[at], { size: 13, weight: "medium", lineHeight: 20, color: "text-strong" }),
+                ui.spacer({ grow: 1 }),
+                ui.text(`Step ${at + 1} of ${names.length}`, { size: 13, lineHeight: 20, color: "text-weak", tabular: true }),
+            ]),
+            ui.row(
+                { w: "full", h: 24, gap: 8, align: "center" },
+                names.map((_name, i) =>
+                    ui.box({ key: `smore-auth-bar-${i}`, grow: 1, h: 4, radius: 2, fill: i <= at ? "text-strong" : "border-weak" }),
+                ),
+            ),
+        ]);
+    }
+
+    function authField(key, label, editor, hint, extra) {
+        return ui.col({ w: "full", gap: 6 }, [
+            ui.text(label, { size: 13, weight: "medium", lineHeight: 16, color: "text-strong" }),
+            ui.field(Object.assign({ key, editor, size: "large", w: "full", h: 40, label }, extra || {})),
+            hint ? ui.text(hint, { size: 12, lineHeight: 16, color: "text-weak", mt: -2 }) : null,
+        ]);
+    }
+
+    function authLink(key, text, onPress) {
+        return ui.button({ key, text, variant: "ghost", size: "small", onPress });
+    }
+
+    // One page of the form. `compact` is the dialog: the same fields under a smaller heading.
+    function renderAuthForm(view, mode, compact, onSignedIn) {
+        const step = uiState.authStep;
+        const busy = uiState.authBusy;
+        const isSignup = mode === "signup";
+        const sendCode = view.Handler(() => authSendCode(mode));
+        const verify = view.Handler(() => authVerify(mode, onSignedIn));
+        const second = view.Handler(() => authSecond(onSignedIn));
+        const heading =
+            step === "code"
+                ? "Check your email"
+                : step === "second"
+                    ? "Second step"
+                    : step === "setup"
+                        ? "Set up two-step sign-in first"
+                        : isSignup
+                            ? "Get started for free"
+                            : "Sign in to S’more";
+        const lede =
+            step === "code"
+                ? `We sent a code to ${uiState.authEmail || "your email"}`
+                : step === "second"
+                    ? uiState.authBackup
+                        ? "Enter one of your backup codes"
+                        : "Enter the code from your authenticator app"
+                    : step === "setup"
+                        ? "Your workspace asks for it, and you set it up in the web app"
+                        : "To use S’more OpenWork on this Mac";
+        const cool = uiState.authCool;
+
+        let fields = null;
+        let action = null;
+        let links = null;
+        if (step === "email") {
+            fields = ui.col({ w: "full", gap: 20 }, [
+                isSignup ? authField("smore-auth-name", "Your name", authNameEditor, "", { placeholder: "Dana Kim" }) : null,
+                authField("smore-auth-email", "Work email", authEmailEditor, "We’ll email you a six-digit code", {
+                    placeholder: "dana@larkfield.example",
+                    disabled: busy,
+                    onSubmit: sendCode,
+                }),
+            ]);
+            action = ui.button({ key: "smore-auth-continue", text: "Continue", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: sendCode });
+            links = ui.row({ gap: 2, align: "center" }, [
+                ui.text(isSignup ? "Have an account?" : "New here?", { size: 13, lineHeight: 20, color: "text-weak" }),
+                authLink(
+                    "smore-auth-switch",
+                    isSignup ? "Sign in" : "Get started for free",
+                    view.Handler(() => startAuth(isSignup ? "signin" : "signup")),
+                ),
+            ]);
+        } else if (step === "code") {
+            fields = authField("smore-auth-code", "Six-digit code", authCodeEditor, "Good for 10 minutes, or use the link in the email", {
+                mono: true,
+                disabled: busy,
+                onSubmit: verify,
+            });
+            action = ui.button({ key: "smore-auth-verify", text: "Verify", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: verify });
+            links = ui.row({ gap: 12, align: "center" }, [
+                cool > 0
+                    ? ui.text(`Send again in 0:${String(cool).padStart(2, "0")}`, { size: 13, lineHeight: 20, color: "text-weak", tabular: true })
+                    : authLink("smore-auth-resend", "Send it again", sendCode),
+                authLink(
+                    "smore-auth-other-email",
+                    "Use a different email",
+                    view.Handler(() => startAuth(mode)),
+                ),
+            ]);
+        } else if (step === "second") {
+            fields = authField(
+                "smore-auth-second",
+                uiState.authBackup ? "Backup code" : "Six-digit code",
+                authSecondEditor,
+                "",
+                { mono: true, disabled: busy, onSubmit: second },
+            );
+            action = ui.button({ key: "smore-auth-second-verify", text: "Verify", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: second });
+            links = ui.row({ gap: 12, align: "center" }, [
+                authLink(
+                    "smore-auth-backup",
+                    uiState.authBackup ? "Use your authenticator app" : "Use a backup code",
+                    view.Handler(() => {
+                        uiState.authBackup = !uiState.authBackup;
+                        uiState.authError = "";
+                        authSecondEditor.SetText("");
+                        bump();
+                    }),
+                ),
+            ]);
+        } else {
+            action = ui.button({
+                key: "smore-auth-open-web",
+                text: "Open S’more in your browser",
+                variant: "primary",
+                size: "large",
+                w: "full",
+                onPress: view.Handler(() => System.OpenExternal(`${smoreAuth.PRODUCTION_ORIGIN}/app/sign-in`)),
+            });
+            links = ui.row({ gap: 12, align: "center" }, [
+                authLink("smore-auth-restart", "Start again", view.Handler(() => startAuth(mode))),
+            ]);
+        }
+
+        return ui.col({ key: `smore-auth-form-${step}`, w: "full", gap: compact ? 16 : 22 }, [
             ui.col({ gap: 4 }, [
-                ui.text(heading, { size: 18, weight: "semibold", lineHeight: 26, tracking: -0.2, color: "text-strong" }),
-                ui.text(subline, { size: 13, lineHeight: 20, color: "text-weak", wrap: true }),
+                ui.text(heading, {
+                    size: compact ? 18 : 30,
+                    weight: "medium",
+                    lineHeight: compact ? 26 : 36,
+                    tracking: compact ? -0.2 : -0.6,
+                    color: "text-strong",
+                }),
+                ui.text(lede, { size: 14, lineHeight: 20, color: "text-weak", wrap: true }),
             ]),
-            uiState.authStep === "email"
-                ? ui.col({ w: "full", gap: 10 }, [
-                    isSignup
-                        ? ui.col({ w: "full", gap: 4 }, [
-                            ui.text("Your name", { size: 12, weight: "medium", color: "text-weak" }),
-                            ui.field({
-                                key: "smore-auth-name",
-                                editor: authNameEditor,
-                                placeholder: "Dana Kim",
-                                w: "full",
-                            }),
-                        ])
-                        : null,
-                    ui.col({ w: "full", gap: 4 }, [
-                        ui.text("Work email", { size: 12, weight: "medium", color: "text-weak" }),
-                        ui.field({
-                            key: "smore-auth-email",
-                            editor: authEmailEditor,
-                            placeholder: "dana@larkfield.example",
-                            w: "full",
-                            onSubmit: sendCode,
-                        }),
-                        ui.text("We’ll email you a six-digit code", { size: 12, color: "text-weak" }),
-                    ]),
-                ])
-                : ui.col({ w: "full", gap: 4 }, [
-                    ui.text("Six-digit code", { size: 12, weight: "medium", color: "text-weak" }),
-                    ui.field({
-                        key: "smore-auth-code",
-                        editor: authCodeEditor,
-                        placeholder: "482915",
-                        mono: true,
-                        w: "full",
-                        onSubmit: verifyCode,
-                    }),
-                    ui.text("Good for 10 minutes, or use the link in the email", { size: 12, color: "text-weak" }),
-                ]),
+            fields,
             uiState.authError
-                ? ui.text(uiState.authError, { size: 12, color: "status-danger", role: "alert" })
+                ? ui.text(uiState.authError, { size: 13, lineHeight: 18, color: "status-danger", role: "alert", wrap: true })
                 : null,
-            ui.col({ w: "full", gap: 8 }, [
-                ui.button({
-                    text: uiState.authStep === "code" ? "Verify" : "Continue",
-                    variant: "primary",
-                    w: "full",
-                    onPress: uiState.authStep === "code" ? verifyCode : sendCode,
-                }),
-                ui.button({
-                    text: isSignup ? "Sign up in browser instead" : "Sign in through browser instead",
-                    variant: "outline",
-                    w: "full",
-                    onPress: view.Handler(() => {
-                        const url = isSignup
-                            ? "https://app.makesmores.com/signup?from=openwork"
-                            : "https://app.makesmores.com/login?from=openwork";
-                        System.OpenExternal(url);
-                    }),
-                }),
-                ui.button({
-                    text: uiState.authStep === "code" ? "Use a different email" : "Back",
-                    variant: "ghost",
-                    w: "full",
-                    onPress: view.Handler(() => {
-                        if (uiState.authStep === "code") {
-                            uiState.authStep = "email";
-                            uiState.authError = "";
-                            bump();
-                        } else {
-                            onCancel();
-                        }
-                    }),
-                }),
-            ]),
+            action,
+            links,
         ]);
     }
 
@@ -630,34 +841,70 @@ module.exports = plugin.defineWindow((ctx) => {
             if (st.stage !== "welcome") {
                 return null;
             }
-            const camp = getCampImageState(view.dark);
-            const ver = `${onboardingStore.Version()}:${changed.Version()}:${view.dark ? "d" : "l"}:${camp.status}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}`;
+            const camp = getCampImageState(view);
+            const ver = `${onboardingStore.Version()}:${changed.Version()}:${view.dark ? "d" : "l"}:${camp.status}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
             return view.Memo("welcome-overlay", ver, () =>
                 ui.box(
                     {
                         key: "smore-welcome-splash",
                         w: "full",
                         h: "full",
-                        fill: "bg-base",
+                        fill: uiState.welcomeAuth && !view.dark ? "#F5F4EE" : "bg-base",
                         clip: true,
                     },
                     [
                         // Winter camp illustration pinned across the bottom of the window (`Desktop.dc.html` `.oc-art` 1440x760).
-                        camp.id
-                            ? ui.image({
-                                key: view.dark ? "camp-dark" : "camp-light",
-                                image: camp.id,
-                                pin: { left: 0, right: 0, bottom: 0 },
-                                h: 760,
-                                fit: "cover",
-                            })
+                        // The sign-in page has no scene (`SignIn.dc.html`: `.si-art` shows on sign-up only).
+                        camp.id && uiState.welcomeAuth !== "signin"
+                            ? campScene(view, { placement: uiState.welcomeAuth === "signup" ? "signup" : "welcome" })
                             : null,
                         // Top wordmark bar + centered welcome card.
                         ui.col({ w: "full", h: "full", align: "center", raise: true }, [
                             ui.row({ w: "full", h: 64, px: 24, align: "center", shrink: false }, [
                                 parts.flameWordmark(),
+                                ui.spacer({ grow: 1 }),
+                                uiState.welcomeAuth
+                                    ? ui.button({
+                                        key: "smore-auth-back",
+                                        text: "Back",
+                                        variant: "ghost-muted",
+                                        onPress: view.Handler(() => {
+                                            uiState.welcomeAuth = null;
+                                            uiState.authError = "";
+                                            session.forgetSignIn();
+                                            bump();
+                                        }),
+                                    })
+                                    : null,
                             ]),
-                            ui.frame(
+                            uiState.welcomeAuth
+                                ? ui.col({ key: "smore-auth-page", w: 480, maxW: 480, mt: 40, gap: 24, shrink: false }, [
+                                    renderAuthProgress(uiState.welcomeAuth),
+                                    ui.frame(
+                                        {
+                                            key: "smore-auth-plate",
+                                            w: "full",
+                                            pad: 8,
+                                            radius: 12,
+                                            direction: "col",
+                                            fill: view.dark ? "surface-2" : "#DCE4DA",
+                                        },
+                                        [
+                                            ui.frame(
+                                                {
+                                                    w: "full",
+                                                    pad: 32,
+                                                    radius: 6,
+                                                    direction: "col",
+                                                    border: "border-base",
+                                                    borderWidth: 1,
+                                                },
+                                                [renderAuthForm(view, uiState.welcomeAuth, false, () => openSetupAt("bring"))],
+                                            ),
+                                        ],
+                                    ),
+                                ])
+                                : ui.frame(
                                 {
                                     key: "smore-welcome-card",
                                     w: 440,
@@ -667,30 +914,17 @@ module.exports = plugin.defineWindow((ctx) => {
                                     gap: 20,
                                     direction: "col",
                                     radius: 10,
-                                    fill: "surface-1",
+                                    fill: "surface-2",
                                     border: "border-base",
                                     borderWidth: 1,
                                     role: "group",
                                     label: "Welcome to S’more OpenWork",
                                 },
-                                uiState.welcomeAuth
-                                    ? [
-                                        renderSmoreAuthFields(
-                                            view,
-                                            uiState.welcomeAuth,
-                                            () => openSetupAt("bring"),
-                                            () => {
-                                                uiState.welcomeAuth = null;
-                                                uiState.authError = "";
-                                                bump();
-                                            },
-                                        ),
-                                    ]
-                                    : [
+                                [
                                         ui.col({ gap: 6 }, [
                                             ui.text("Welcome to S’more OpenWork", {
                                                 size: 20,
-                                                weight: "semibold",
+                                                weight: "medium",
                                                 lineHeight: 28,
                                                 tracking: -0.3,
                                                 color: "text-strong",
@@ -708,24 +942,14 @@ module.exports = plugin.defineWindow((ctx) => {
                                                 variant: "primary",
                                                 w: "full",
                                                 autofocus: true,
-                                                onPress: view.Handler(() => {
-                                                    uiState.welcomeAuth = "signup";
-                                                    uiState.authStep = "email";
-                                                    uiState.authError = "";
-                                                    bump();
-                                                }),
+                                                onPress: view.Handler(() => startAuth("signup")),
                                             }),
                                             ui.button({
                                                 key: "welcome-sign-in",
                                                 text: "Sign in",
                                                 variant: "outline",
                                                 w: "full",
-                                                onPress: view.Handler(() => {
-                                                    uiState.welcomeAuth = "signin";
-                                                    uiState.authStep = "email";
-                                                    uiState.authError = "";
-                                                    bump();
-                                                }),
+                                                onPress: view.Handler(() => startAuth("signin")),
                                             }),
                                             ui.button({
                                                 key: "welcome-skip",
@@ -740,6 +964,24 @@ module.exports = plugin.defineWindow((ctx) => {
                                         ]),
                                     ],
                             ),
+                            uiState.welcomeAuth === "signin" ? ui.spacer({ grow: 1 }) : null,
+                            uiState.welcomeAuth === "signin"
+                                ? ui.row({ h: 60, gap: 20, align: "center", shrink: false }, [
+                                    ui.text("© 2026 Zero Human Robot Corporation", { size: 12, lineHeight: 16, color: "text-weak" }),
+                                    ui.button({
+                                        text: "Terms",
+                                        variant: "ghost-muted",
+                                        size: "small",
+                                        onPress: view.Handler(() => System.OpenExternal("https://makesmores.com/terms")),
+                                    }),
+                                    ui.button({
+                                        text: "Privacy",
+                                        variant: "ghost-muted",
+                                        size: "small",
+                                        onPress: view.Handler(() => System.OpenExternal("https://makesmores.com/privacy")),
+                                    }),
+                                ])
+                                : null,
                         ]),
                     ],
                 ),
@@ -753,26 +995,17 @@ module.exports = plugin.defineWindow((ctx) => {
         title: "Sign in to S’more",
         size: "normal",
         render(view) {
-            const ver = `${changed.Version()}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}`;
+            const ver = `${changed.Version()}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
             return view.Memo("signin-dialog", ver, () =>
                 ui.col({ w: "full", pad: 20, gap: 16 }, [
-                    renderSmoreAuthFields(
-                        view,
-                        uiState.welcomeAuth || "signin",
-                        () => {
-                            Dialog.Close();
-                            Toast.Success("Signed in to S’more", "S’more models and S’more cloud are ready");
-                            if (readOnboarding().stage === "setup") {
-                                task.defer(() => Dialog.Open("setup"));
-                            }
-                        },
-                        () => {
-                            Dialog.Close();
-                            if (readOnboarding().stage === "setup") {
-                                task.defer(() => Dialog.Open("setup"));
-                            }
-                        },
-                    ),
+                    renderAuthProgress(uiState.welcomeAuth || "signin"),
+                    renderAuthForm(view, uiState.welcomeAuth || "signin", true, () => {
+                        Dialog.Close();
+                        Toast.Success("Signed in to S’more", "S’more cloud is ready");
+                        if (readOnboarding().stage === "setup") {
+                            task.defer(() => Dialog.Open("setup"));
+                        }
+                    }),
                 ]),
             );
         },
@@ -1049,9 +1282,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 text: "Sign in",
                                 variant: "outline",
                                 onPress: view.Handler(() => {
-                                    uiState.welcomeAuth = "signin";
-                                    uiState.authStep = "email";
-                                    uiState.authError = "";
+                                    startAuth("signin");
                                     Dialog.Open("signin");
                                 }),
                             }),
@@ -1066,26 +1297,26 @@ module.exports = plugin.defineWindow((ctx) => {
 
                     bodyNodes = [
                         parts.listCard("models-primary-list", primaryRows),
-                        ui.collapsible(
-                            {
+                        // `.oc-coll`: a chevron and a label that open the second list.
+                        ui.row({ w: "full" }, [
+                            ui.button({
                                 key: "models-more-ways",
-                                title: "More ways to connect",
-                                open: uiState.moreOpen,
-                                ghost: true,
-                                arrow: "start",
-                                onToggle: view.Handler((ev) => {
-                                    uiState.moreOpen = ev && typeof ev.open === "boolean" ? ev.open : !uiState.moreOpen;
+                                text: "More ways to connect",
+                                icon: uiState.moreOpen ? "chevron-down" : "chevron-right",
+                                variant: "ghost-muted",
+                                onPress: view.Handler(() => {
+                                    uiState.moreOpen = !uiState.moreOpen;
                                     bump();
                                 }),
-                            },
-                            [parts.listCard("models-more-list", moreRows)],
-                        ),
+                            }),
+                        ]),
+                        uiState.moreOpen ? parts.listCard("models-more-list", moreRows) : null,
                     ];
                     footerLeft = [
                         ui.button({
                             key: "models-back",
                             text: "Back",
-                            variant: "ghost",
+                            variant: "ghost-muted",
                             onPress: view.Handler(() => {
                                 uiState.step = "bring";
                                 bump();
@@ -1175,7 +1406,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                     editor: veniceKeyEditor,
                                     secure: true,
                                     placeholder: "••••••••••••",
-                                    w: 240,
+                                    w: 330,
                                     onSubmit: submitVenice,
                                 }),
                             }),
@@ -1188,7 +1419,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.button({
                             key: "venice-back",
                             text: "Back",
-                            variant: "ghost",
+                            variant: "ghost-muted",
                             onPress: view.Handler(() => {
                                 uiState.step = "models";
                                 uiState.connectError = "";
@@ -1314,9 +1545,38 @@ module.exports = plugin.defineWindow((ctx) => {
                                     editor: connectKeyEditor,
                                     secure: true,
                                     placeholder: "••••••••••••",
-                                    w: 240,
+                                    w: 330,
                                 }),
                             }),
+                        );
+                    }
+
+                    if (pv.free) {
+                        const free = providers.OPENROUTER_FREE_MODELS;
+                        rows.push(
+                            parts.listRow({
+                                key: "connect-free-row",
+                                title: "Free models",
+                                description: `${free.length - 1} models and a router that picks one for you, all free to run`,
+                                right: ui.badge({ text: "Free", variant: "success" }),
+                            }),
+                            ui.col({ key: "connect-free-grid", w: "full", px: 16, pt: 10, pb: 12, gap: 8, role: "list", label: "OpenRouter’s free models" }, [
+                                ...[0, 3, 6, 9, 12].map((from) =>
+                                    ui.row(
+                                        { key: `free-row-${from}`, w: "full", cols: 3, gap: 16 },
+                                        free.slice(from, from + 3).map((m) =>
+                                            ui.col({ key: `free-${m[0]}`, gap: 0, role: "listitem" }, [
+                                                ui.text(m[1], { size: 13, weight: "medium", lineHeight: 18, color: "text-base", truncate: true }),
+                                                ui.text(m[2], { size: 12, lineHeight: 16, color: "text-weak", truncate: true }),
+                                            ]),
+                                        ),
+                                    ),
+                                ),
+                                ui.text(
+                                    "Free models allow 20 requests a minute and 50 a day, or 1,000 a day once your OpenRouter account has bought 10 credits. When a free model is busy, S’more tries another free one, never a paid one.",
+                                    { size: 12, lineHeight: 16, color: "text-weak", wrap: true },
+                                ),
+                            ]),
                         );
                     }
 
@@ -1344,7 +1604,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 right: ui.field({
                                     key: "connect-local-addr-input",
                                     editor: localAddrEditor,
-                                    w: 240,
+                                    w: 330,
                                     onSubmit: view.Handler(() => probeLocal(pv.key)),
                                 }),
                             }),
@@ -1361,7 +1621,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                     key: "connect-own-name-input",
                                     editor: ownNameEditor,
                                     placeholder: "My provider",
-                                    w: 240,
+                                    w: 330,
                                 }),
                             }),
                             parts.listRow({
@@ -1372,7 +1632,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                     key: "connect-own-url-input",
                                     editor: ownUrlEditor,
                                     placeholder: "https://api.example.com/v1",
-                                    w: 240,
+                                    w: 330,
                                 }),
                             }),
                             parts.listRow({
@@ -1384,7 +1644,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                     editor: ownKeyEditor,
                                     secure: true,
                                     placeholder: "••••••••••••",
-                                    w: 240,
+                                    w: 330,
                                 }),
                             }),
                         );
@@ -1401,7 +1661,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.button({
                             key: "connect-back",
                             text: "Back",
-                            variant: "ghost",
+                            variant: "ghost-muted",
                             onPress: view.Handler(() => {
                                 stopTimers();
                                 uiState.step = "models";
@@ -1413,7 +1673,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             ? ui.button({
                                 key: "connect-claude-other",
                                 text: "Use another account",
-                                variant: "ghost",
+                                variant: "ghost-muted",
                                 onPress: view.Handler(() => beginBrowserFlow("claudeweb")),
                             })
                             : null,
@@ -1550,7 +1810,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.button({
                             key: "work-back",
                             text: "Back",
-                            variant: "ghost",
+                            variant: "ghost-muted",
                             onPress: view.Handler(() => {
                                 uiState.step = "models";
                                 bump();
@@ -1694,7 +1954,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.button({
                             key: "folder-back",
                             text: "Back",
-                            variant: "ghost",
+                            variant: "ghost-muted",
                             onPress: view.Handler(() => {
                                 uiState.step = "work";
                                 uiState.connectError = "";
@@ -1860,6 +2120,21 @@ module.exports = plugin.defineWindow((ctx) => {
         slash: { name: "setup", description: "Open S’more OpenWork set-up" },
         run() {
             openSetupAt("bring");
+        },
+    });
+
+    ctx.AddCommand({
+        id: "sign-out",
+        title: "S’more OpenWork: Sign out of S’more",
+        section: "general",
+        hidden: () => readOnboarding().account !== "in",
+        run() {
+            task.spawn(async () => {
+                await session.signOut();
+                if (disposed) return;
+                updateOnboarding({ account: "none", email: "", name: "" });
+                Toast.Success("Signed out of S’more", "This Mac no longer holds your sign-in");
+            });
         },
     });
 
