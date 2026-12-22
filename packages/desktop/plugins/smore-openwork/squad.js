@@ -4,6 +4,7 @@
 const ui = require("@opencode/ui");
 const parts = require("./parts");
 const providers = require("./providers");
+const config = require("./config");
 
 const SQUAD_SIZES = ["2", "3", "4", "6", "8", "12"];
 
@@ -39,15 +40,6 @@ const CURATED_MODELS = {
         { id: "bailian-token-plan/glm-5.4", label: "GLM-5.4 (Alibaba Model Studio)" },
     ],
     or: providers.OPENROUTER_FREE_MODELS.map((m) => ({ id: `openrouter/${m[0]}`, label: `${m[1]} (OpenRouter, free)` })),
-    ollama: [
-        { id: "ollama/default", label: "Local model (Ollama)" },
-    ],
-    lm: [
-        { id: "lmstudio/default", label: "Local model (LM Studio)" },
-    ],
-    own: [
-        { id: "custom/default", label: "Custom model (Your own API key)" },
-    ],
 };
 
 function accountMeta(acctKey, customName) {
@@ -92,12 +84,16 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
         }
     }
     for (const k of activeKeys) {
-        const curated = CURATED_MODELS[k] || [];
+        const discovered = onboardingState.discovered && onboardingState.discovered[k];
+        const acct = providers.ALL_ACCOUNTS.find((a) => a.key === k);
+        const curated = discovered && discovered.length
+            ? discovered.map((id) => ({ id: `${acct.serverId}/${id}`, label: `${id} (${acct.name})` }))
+            : onboardingState.discovered ? [] : CURATED_MODELS[k] || [];
         for (const item of curated) {
             if (!seen.has(item.id)) {
                 seen.add(item.id);
                 const label = k === "own" && customName
-                    ? `${customName} (${customName})`
+                    ? `${item.id.slice(7)} (${customName})`
                     : item.label;
                 options.push({ value: item.id, label });
             }
@@ -113,7 +109,7 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
                 const fullId = `${entry.providerId}/${entry.modelId}`;
                 if (seen.has(fullId)) continue;
                 const match = providers.ALL_ACCOUNTS.find((a) => a.serverId === entry.providerId);
-                if (match && conn[match.key]) {
+                if (match && conn[match.key] && !onboardingState.discovered) {
                     seen.add(fullId);
                     const mName = entry.name || entry.modelId;
                     options.push({ value: fullId, label: `${mName} (${match.name})` });
@@ -234,44 +230,24 @@ function renderSquadSection(opts) {
 }
 
 const PY_SYNC_SQUAD = `
-import json, os, sys
-
-payload = json.loads(sys.argv[1])
-home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_DIRS_ROOT") or os.path.expanduser("~")
-cfg_dir = os.path.join(home, ".config", "opencode")
-os.makedirs(cfg_dir, exist_ok=True)
-cfg_path = os.path.join(cfg_dir, "opencode.json")
-data = {}
-if os.path.isfile(cfg_path):
-    try:
-        data = json.load(open(cfg_path, "r", encoding="utf-8"))
-    except Exception:
-        data = {}
-
 if payload.get("defaultModel"):
     data["model"] = payload["defaultModel"]
-
-agents = data.setdefault("agents", {})
-if payload.get("crew"):
-    for role in ("general", "explore"):
-        r = agents.get(role) or {}
-        r["model"] = payload["crew"]
-        agents[role] = r
-
-data["smoreSquad"] = {
-    "lead": payload.get("lead"),
-    "count": int(payload.get("count") or 4),
-    "crew": payload.get("crew"),
-    "effort": payload.get("effort") or "high",
-}
-
-with open(cfg_path + ".tmp", "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2)
-os.replace(cfg_path + ".tmp", cfg_path)
-print(json.dumps({"ok": True}))
+if payload.get("crew") and payload.get("lead"):
+    count = int(payload["count"])
+    if count not in (2,3,4,6,8,12): raise ValueError("Unsupported team size")
+    worker = data.setdefault("agents", {}).setdefault("openwork-member", {})
+    worker.update({"mode":"subagent", "model":payload["crew"], "description":"Complete one part of a S’more OpenWork squad task"})
+    command = data.setdefault("commands", {}).setdefault("openwork-team", {})
+    command.update({
+        "model":payload["lead"],
+        "description": "Run a squad with %d team members" % count,
+        "template": "Act as the squad lead. Use the subagent tool with agent openwork-member to delegate distinct parts to %d team members in parallel. Wait for their results and verify the combined work. Report any missing results. Task: $ARGUMENTS" % count,
+    })
 `;
 
 async function syncSquadToServerAsync(Process, Composer, values) {
+    const saved = await config.write(Process, PY_SYNC_SQUAD, values);
+    if (!saved.ok) return saved;
     if (Composer && typeof Composer.Active === "function" && Composer.Active() && values.defaultModel) {
         const slash = String(values.defaultModel).indexOf("/");
         if (slash > 0) {
@@ -284,16 +260,7 @@ async function syncSquadToServerAsync(Process, Composer, values) {
             }
         }
     }
-    if (Process && typeof Process.RunAsync === "function") {
-        try {
-            await Process.RunAsync({
-                program: "python3",
-                args: ["-c", PY_SYNC_SQUAD, JSON.stringify(values)],
-            });
-        } catch (_err) {
-            // Non-fatal
-        }
-    }
+    return saved;
 }
 
 // Renders a ```squad JSON fenced block in the timeline matching `DesktopSquad.dc.html`.

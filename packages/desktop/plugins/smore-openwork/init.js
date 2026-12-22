@@ -1396,7 +1396,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     stepNum = 2;
                 } else if (step === "work") {
                     headerTitle = "Squad";
-                    headerLine = "A lead model splits each request across team members";
+                    headerLine = "Use /openwork-team followed by your task to ask the lead to delegate";
                     stepNum = 3;
                 } else if (step === "folder") {
                     headerTitle = "Choose where to work";
@@ -2121,12 +2121,12 @@ module.exports = plugin.defineWindow((ctx) => {
                         ui.button({
                             key: "work-continue",
                             text: "Continue",
+                            disabled: !resolved.lead || !resolved.crew,
                             variant: "primary",
-                            onPress: view.Handler(() => {
+                            onPress: view.Handler(async () => {
+                                const saved = await squad.syncSquadToServerAsync(Process, Composer, resolved);
+                                if (!saved.ok) return Toast.Error("Couldn’t save Squad", saved.error);
                                 updateSquad(resolved);
-                                task.spawn(async () => {
-                                    await squad.syncSquadToServerAsync(Process, Composer, resolved);
-                                });
                                 uiState.step = "folder";
                                 bump();
                             }),
@@ -2339,9 +2339,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 const modelOptions = squad.buildModelOptions(st, Models, smoreAccount.models(), smoreAccount.text);
                 const resolved = squad.resolveSquadValues(sq, st, modelOptions);
                 const applyPatch = (patch) => {
-                    const next = Object.assign({}, resolved, updateSquad(patch));
+                    const next = Object.assign({}, resolved, patch);
                     task.spawn(async () => {
-                        await squad.syncSquadToServerAsync(Process, Composer, next);
+                        const saved = await squad.syncSquadToServerAsync(Process, Composer, next);
+                        if (saved.ok) updateSquad(next);
+                        else Toast.Error("Couldn’t save Squad", saved.error);
                     });
                 };
 
