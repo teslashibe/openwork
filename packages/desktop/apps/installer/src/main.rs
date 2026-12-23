@@ -9,7 +9,7 @@
 //! 4. The Start menu shortcut (and the desktop one), the Apps & features entry, the app's URL
 //!    scheme (`opencode://` on stable) and the toasts' name and icon are
 //!    registered (`win_install::register`).
-//! 5. A process is made from the installed exe and ended before it runs, while the last page
+//! 5. A process is made from the installed exe and ended before it runs, before the last page
 //!    shows: Windows Defender's check of the new file is over before the person's own first
 //!    start (`install::first_start`).
 //! 6. "Launch OpenCode (Rune)" on the last page starts it.
@@ -30,8 +30,7 @@
 //! to quit, installs silently and relaunches unless explicitly silent. `--force-run` requests
 //! a relaunch even with `/S`. NSIS's trailing `/D=<install folder>` overrides the destination.
 //!
-//! Release builds are Authenticode-signed (the release workflow's `sign-windows` and
-//! `sign-windows-setup`): the setup, and the install folder in its payload before it's archived.
+//! The OpenWork Windows preview is unsigned.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 #[cfg(target_os = "windows")]

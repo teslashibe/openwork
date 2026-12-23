@@ -314,7 +314,7 @@ fn entry_is_dir(entry: &std::fs::DirEntry) -> bool {
 /// first run of a build `tar` had just unpacked waited 775 to 1,481 ms for that (the 146 MiB
 /// library, n = 8, a folder Windows Defender doesn't scan), against 26 to 29 ms once the files
 /// were flushed, and it is per file, not per MiB. Left alone it takes Windows 20 to 60 s.
-/// The setup's own first start (`first_start`) begins when the last page shows, so a Launch
+/// The setup's own first start (`first_start`) begins before the last page shows, so a Launch
 /// within a second of that page waited with it: 1,030 to 1,454 ms, against 15 to 80 ms after
 /// a flush. The flush takes 1 to 2 s of the Installing page instead.
 fn flush(root: &Path) -> Result<(usize, Duration), String> {
@@ -583,7 +583,7 @@ fn beside(root: &Path, what: &str) -> PathBuf {
 /// `CreateProcess`, before that process exists; opening, reading or mapping the file does not
 /// get the answer early. For this exe, unpacked as here into a folder Defender scans, that is
 /// 372,854 to 704,455 µs of the person's first start (the signed build of 23 Nov, n = 3; an
-/// unsigned one 900,000 µs). Windows keeps the answer for the file, so paid here, while the last
+/// unsigned one 900,000 µs). Windows keeps the answer for the file, so paid here, before the last
 /// page shows, their own first start (its Launch box, or the Start menu later) has its process
 /// after 2,000 to 3,500 µs (the updater's measure of the same call).
 pub fn first_start(root: &Path, log: &Option<PathBuf>) -> std::thread::JoinHandle<()> {
