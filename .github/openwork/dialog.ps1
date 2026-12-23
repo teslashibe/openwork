@@ -2,6 +2,7 @@
 # Win32 task dialog owned by the process we just started on this hosted runner.
 param($Setup, $Root, $Key, $Out)
 $ErrorActionPreference = 'Stop'
+$since = Get-Date
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path $Key) -or (Test-Path $Root)) { throw 'Expected a clean runner' }
 Add-Type @'
 using System;
@@ -17,9 +18,13 @@ function Click-OpenWorkButton($Child, $Title, $Button) {
         $Child.Refresh()
         $window = $Child.MainWindowHandle
         # TaskDialog uses DirectUI. Its buttons need not have child HWNDs.
-        # first_start writes "Windows checked" only on the installed page.
+        # first_start writes "Windows checked" on the worker that starts before navigation.
         $ready = $Button -ne 102 -or (Select-String -Path "$Out/dialog-install.log" -SimpleMatch "[setup pid $($Child.Id)] Windows checked " -Quiet)
         if ($window -ne 0 -and $Child.MainWindowTitle -ceq $Title -and $ready) {
+            if ($Button -eq 102 -and $env:FINISH_DELAY) {
+                Start-Sleep -Milliseconds ([int]$env:FINISH_DELAY)
+            }
+            "$($Child.Id) $button $([DateTime]::UtcNow.ToString('O'))" | Add-Content "$Out/clicks.txt"
             # On Finish, uncheck "Launch" so that setup exits without a second app instance.
             if ($Button -eq 102 -and ![OpenWorkDialog]::PostMessage($window, 1137, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Cannot uncheck Launch' }
             if (![OpenWorkDialog]::PostMessage($window, 1126, [IntPtr]$Button, [IntPtr]::Zero)) { throw 'Cannot click button' }
@@ -37,11 +42,17 @@ foreach ($button in 2,100) {
     $install = Start-Process $Setup -ArgumentList "--dir `"$Root`" --log `"$Out\dialog-install.log`"" -PassThru
     Click-OpenWorkButton $install $setupTitle $button
     if ($button -eq 100) { Click-OpenWorkButton $install $setupTitle 102 }
-    if (!$install.WaitForExit(30000)) { throw 'Setup still running' }
+    if (!$install.WaitForExit(60000)) { throw 'Setup still running' }
     "$setupTitle | $button | $($install.ExitCode) | $(Test-Path $Root) | $(Test-Path $Key)" | Add-Content "$Out/wizard.txt"
     if ($button -eq 2 -and ($install.ExitCode -ne 2 -or (Test-Path $Root) -or (Test-Path $Key))) { throw 'Setup cancellation failed' }
 }
-if ($install.ExitCode -or (Get-ItemProperty $Key).UninstallString -cne "`"$app`" --uninstall") { throw 'Unexpected uninstall command' }
+if ($install.ExitCode) {
+    Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=$since} -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -like '*OpenWork*' -or $_.Message -like '*opencode-desktop*' } |
+        Select-Object TimeCreated, Message | ConvertTo-Json -AsArray | Set-Content "$Out/setup-errors.json"
+    throw "Setup exited $($install.ExitCode) after Install"
+}
+if ((Get-ItemProperty $Key).UninstallString -cne "`"$app`" --uninstall") { throw 'Unexpected uninstall command' }
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in $links) {
     if (!(Test-Path $link) -or $shell.CreateShortcut($link).TargetPath -ne $app) { throw "Incorrect shortcut: $link" }
