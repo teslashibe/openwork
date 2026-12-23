@@ -21,8 +21,17 @@ function Click-OpenWorkButton($Child, $Title, $Button) {
         # first_start writes "Windows checked" on the worker that starts before navigation.
         $ready = $Button -ne 102 -or (Select-String -Path "$Out/dialog-install.log" -SimpleMatch "[setup pid $($Child.Id)] Windows checked " -Quiet)
         if ($window -ne 0 -and $Child.MainWindowTitle -ceq $Title -and $ready) {
-            if ($Button -eq 102 -and $env:FINISH_DELAY) {
-                Start-Sleep -Milliseconds ([int]$env:FINISH_DELAY)
+            if ($Button -eq 102 -and $env:CHECK_FINISH -eq 'visible') {
+                Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+                $dialog = [System.Windows.Automation.AutomationElement]::FromHandle($window)
+                $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Finish')
+                $finish = $dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                if (!$finish -or !$finish.Current.IsEnabled -or $finish.Current.IsOffscreen) {
+                    Start-Sleep -Milliseconds 100
+                    continue
+                }
+                if ($finish.Current.ProcessId -ne $Child.Id) { throw 'Wrong Finish owner' }
+                "Finish ready in $($Child.Id)" | Add-Content "$Out/controls.txt"
             }
             "$($Child.Id) $button $([DateTime]::UtcNow.ToString('O'))" | Add-Content "$Out/clicks.txt"
             # On Finish, uncheck "Launch" so that setup exits without a second app instance.
@@ -30,7 +39,7 @@ function Click-OpenWorkButton($Child, $Title, $Button) {
             if (![OpenWorkDialog]::PostMessage($window, 1126, [IntPtr]$Button, [IntPtr]::Zero)) { throw 'Cannot click button' }
             return
         }
-        Start-Sleep -Milliseconds 100
+        Start-Sleep -Milliseconds $(if ($Button -eq 102 -and $env:CHECK_FINISH -eq 'immediate') { 3 } else { 100 })
     }
     throw "Missing $Title button $Button (process $($Child.Id), title $($Child.MainWindowTitle))"
 }

@@ -42,7 +42,7 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP/setup.zip" "$env:RUNNER_TEMP/publish"
           New-Item -ItemType Directory "$env:RUNNER_TEMP/runtime" | Out-Null
           $build[0] | Select-Object id,name,digest,size_in_bytes,workflow_run | ConvertTo-Json -Depth 3 | Set-Content "$env:RUNNER_TEMP/runtime/build.json"
-      - name: Repeat the native setup dialog with immediate and delayed Finish
+      - name: Compare immediate Finish with a visible and enabled Finish button
         shell: pwsh
         run: .github/openwork/repeat-dialog.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
