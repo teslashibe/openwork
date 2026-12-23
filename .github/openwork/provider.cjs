@@ -34,7 +34,9 @@ const note = "Keep the project glossary in the field guide"
 const model = "openwork-local-review"
 const reply = "OpenWork received the local reply"
 const requests = []
+const routes = []
 const server = createServer(async (req, res) => {
+  routes.push(req.url.split("?")[0])
   const json = value => {
     res.writeHead(200, { "Content-Type": "application/json" })
     res.end(JSON.stringify(value))
@@ -80,13 +82,16 @@ async function review() {
     if (phase === "paused" && !memory({ action: "pause", version: savedNote.version }).ok) throw Error("Could not pause")
     const args = ["run", "--standalone", "--model", `ollama/${model}`, "--title", "Local review",
       "--format", "json", "OpenWork local check"]
-    const response = await promisify(execFile)(cli, args, { cwd, env, timeout: 60000, maxBuffer: 1048576 })
+    const pending = promisify(execFile)(cli, args, { cwd, env, timeout: 60000, maxBuffer: 1048576 })
+    pending.child.stdin.end()
+    const response = await pending
     records.push({ phase, reply: response.stdout.includes(reply), calls: requests.splice(0) })
   }
   fs.writeFileSync(path.join(output, "provider.json"), JSON.stringify(records, null, 2))
 }
 review().catch(error => {
   console.error("Local provider run failed:", error.code || error.message)
-  if (process.platform !== "win32") console.error(error.stdout?.slice(-900), error.stderr?.slice(-600))
+  console.error({ killed: error.killed, signal: error.signal, routes: routes.slice(-12), requests })
+  console.error(error.stdout?.slice(-900), error.stderr?.slice(-600))
   process.exitCode = 1
 }).finally(() => server.close())

@@ -16,20 +16,13 @@ $app = Join-Path $root 'opencode-desktop.exe'
 try {
     $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'OpenWork Review René'
     New-Item -ItemType Directory $env:RUNE_DIRS_ROOT | Out-Null
+    & "$PSScriptRoot/launch.ps1" $app $out
     $tools = New-Item -ItemType Directory "$env:RUNNER_TEMP/helpers"
     Copy-Item source/packages/desktop/plugins/smore-openwork/*.js $tools
     Copy-Item "$PSScriptRoot/runtime.cjs" $tools
     Copy-Item "$PSScriptRoot/provider.cjs" $tools
     & "$root/python/python.exe" -I -B -X utf8 "$PSScriptRoot/credential.py" | Set-Content "$out/credential.json"
     node --experimental-strip-types "$tools/runtime.cjs" $root $out
-    $local = New-Item -ItemType Directory "$env:USERPROFILE/OpenWork Local René"
-    node "$tools/provider.cjs" "$root/opencode-cli.exe" "$root/python/python.exe" "$root/openwork-bundled/openwork-memory/manage.py" $local.FullName
-    Copy-Item "$local/provider.json" $out
-    $env:RUNE_DIRS_ROOT = Join-Path $env:RUNNER_TEMP 'updater-review'
-    $launch = Start-Process $app -ArgumentList "--live --no-local-server --scheme dark --size 1440x900 --at 6 --snap `"$out\dark.png`"" -Wait -PassThru -RedirectStandardError "$env:RUNNER_TEMP/diagnostics.log"
-    if ($launch.ExitCode) { throw 'The installed app failed to launch' }
-    $off = Select-String -Path "$env:RUNNER_TEMP/diagnostics.log" -SimpleMatch 'updater: off (Install OpenWork updates from makesmores.com/openwork/)' -Quiet
-    "Manual updates: $([bool]$off)" | Set-Content "$out/updates.txt"
     $paths = Get-Content "$out/paths.json" -Raw | ConvertFrom-Json
     foreach ($path in $paths) {
         $acl = Get-Acl -LiteralPath $path
@@ -44,6 +37,9 @@ try {
             })
         } | ConvertTo-Json -Depth 4 -Compress | Add-Content "$out/access.jsonl"
     }
+    $local = New-Item -ItemType Directory "$env:USERPROFILE/OpenWork Local René"
+    node "$tools/provider.cjs" "$root/opencode-cli.exe" "$root/python/python.exe" "$root/openwork-bundled/openwork-memory/manage.py" $local.FullName
+    Copy-Item "$local/provider.json" $out
     Remove-Item Env:RUNE_DIRS_ROOT
     Move-Item "$root/install.json" "$out/install.json"
     try {
@@ -53,6 +49,10 @@ try {
     } finally { Copy-Item "$out/install.json" "$root/install.json" }
 } finally {
     Remove-Item Env:RUNE_DIRS_ROOT -ErrorAction SilentlyContinue
-    $uninstall = Start-Process $app -ArgumentList "--uninstall --quiet --log `"$out\uninstall.log`"" -Wait -PassThru
+    $uninstall = Start-Process $app -ArgumentList "--uninstall --quiet --log `"$out\uninstall.log`"" -Wait -PassThru -RedirectStandardError "$out/uninstall.err"
     "Exit: $($uninstall.ExitCode)", "Registration: $(Test-Path $key)", "Folder: $(Test-Path $root)" | Set-Content "$out/cleanup.txt"
+    if ($uninstall.ExitCode -eq 2 -and (Test-Path "$root/install.json")) {
+        $plain = Start-Process $app -ArgumentList '--uninstall --quiet' -Wait -PassThru -RedirectStandardError "$out/plain.err"
+        "Exit: $($plain.ExitCode)", "Registration: $(Test-Path $key)", "Folder: $(Test-Path $root)" | Set-Content "$out/plain.txt"
+    }
 }
