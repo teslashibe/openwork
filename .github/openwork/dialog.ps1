@@ -46,16 +46,23 @@ $shell = New-Object -ComObject WScript.Shell
 foreach ($link in $links) {
     if (!(Test-Path $link) -or $shell.CreateShortcut($link).TargetPath -ne $app) { throw "Incorrect shortcut: $link" }
 }
-try {
-    $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'Launch connected René'
-    $env:OPENCODE_CONFIG_DIR = Join-Path $env:RUNE_DIRS_ROOT '.config\opencode'
-    $child = Start-Process $App -ArgumentList "--launch-trace `"$Out\connected.json`" --launch-trace-quit 15000" -PassThru
-    $timedOut = !$child.WaitForExit(120000)
-    if ($timedOut) { $child.Kill(); $child.WaitForExit() }
-    "connected $($child.Id) $($child.ExitCode) timeout=$timedOut" | Add-Content "$Out/launches.txt"
-    if ($timedOut -or $child.ExitCode) { throw 'Connected launch failed' }
-} finally {
-    Remove-Item Env:RUNE_DIRS_ROOT,Env:OPENCODE_CONFIG_DIR
-    $plain = Start-Process $app -ArgumentList '--uninstall --quiet' -Wait -PassThru
-    "Exit: $($plain.ExitCode)", "Registration: $(Test-Path $Key)", "Folder: $(Test-Path $Root)" | Set-Content "$Out/plain.txt"
+$title = "Uninstall S’more OpenWork"
+foreach ($button in 2,100) {
+    $child = Start-Process $app -ArgumentList '--uninstall' -PassThru -RedirectStandardError "$Out/dialog-$button.err"
+    Click-OpenWorkButton $child $title $button
+    if (!$child.WaitForExit(30000)) { throw 'No response to dialog button' }
+    $child.WaitForExit()
+    if ($button -eq 100) {
+        $cleanup = Get-Process -Name "opencode-rune-uninstall-$($child.Id)" -ErrorAction SilentlyContinue
+        if ($cleanup -and !$cleanup.WaitForExit(30000)) { throw 'Uninstall helper is still running' }
+    }
+    $folder = Test-Path $Root
+    $entry = Test-Path $Key
+    $scheme = Test-Path 'HKCU:\Software\Classes\openwork'
+    "$title | $button | $($child.ExitCode) | $folder | $entry | $scheme" | Add-Content "$Out/dialog.txt"
+    $cancel = $button -eq 2
+    foreach ($link in $links) { if ((Test-Path $link) -ne $cancel) { throw "Shortcut cleanup: $link" } }
+    if ($child.ExitCode -ne $(if ($cancel) { 2 } else { 0 }) -or $folder -ne $cancel -or $entry -ne $cancel -or $scheme -ne $cancel) {
+        throw 'Unexpected uninstall result'
+    }
 }
