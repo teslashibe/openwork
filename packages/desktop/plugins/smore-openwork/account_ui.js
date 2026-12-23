@@ -203,7 +203,7 @@ function install(ctx, deps) {
         const result = await gateway.offer(Process, session.origin, effect.workspaceId, effect.models, shared ? session.sharedCommand(name) : null);
         if (disposed || state.phase !== "ready" || state.attempt !== effect.attempt) return;
         const offered = shared && result.ok ? effect.models : [];
-        if (!offered.length) Toast.Error("S’more models unavailable", result.error || "Check Keychain access and refresh models");
+        if (!offered.length) Toast.Error("S’more models unavailable", result.error || "Check access to saved credentials and refresh models");
         publishPrices(offered);
         await send({ type: "offered", attempt: effect.attempt, models: offered });
     }

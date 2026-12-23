@@ -68,7 +68,7 @@ for p in (cc_json, os.path.join(cc_dir, "settings.json")):
             pass
 cc_sess = len(glob.glob(os.path.join(cc_dir, "projects", "*", "*.jsonl")))
 has_claude_creds = bool(claude_email) or os.path.isfile(os.path.join(cc_dir, ".credentials.json"))
-if not has_claude_creds and not scratch:
+if sys.platform == "darwin" and not has_claude_creds and not scratch:
     try:
         r = subprocess.run(
             ["/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials"],
@@ -303,7 +303,7 @@ async function scanMacToolsAsync(Process) {
     }
     try {
         const out = await Process.RunAsync({
-            program: "python3",
+            program: "openwork-python",
             args: ["-I", "-c", PY_SCAN],
         });
         if (out && (out.ok || out.code === 0 || out.exitCode === 0) && out.stdout) {
@@ -327,7 +327,7 @@ async function importMacToolsAsync(Process, kinds, sources) {
     }
     try {
         const out = await Process.RunAsync({
-            program: "python3",
+            program: "openwork-python",
             args: ["-I", "-c", PY_IMPORT, JSON.stringify(kinds), JSON.stringify(sources)],
             timeout: 120,
         });
@@ -346,7 +346,7 @@ async function prepareWorkspaceFolderAsync(Process, spec) {
     }
     try {
         const out = await Process.RunAsync({
-            program: "python3",
+            program: "openwork-python",
             args: ["-I", "-c", PY_PREP_DIR, JSON.stringify(spec)],
             timeout: 180,
         });

@@ -119,7 +119,7 @@ pub fn other_installs(p: &Product) -> Vec<String> {
 pub(super) fn in_opencode_family(name: &str) -> bool {
     name == STABLE_ID
         || name
-            .strip_prefix("ai.opencode.desktop.")
+            .strip_prefix("com.makesmores.openwork.")
             .is_some_and(|rest| !rest.is_empty())
         || name
             .strip_prefix(LEGACY_RUNE_ID)
@@ -324,7 +324,6 @@ fn live_registered_exe(id: &str) -> Option<PathBuf> {
 }
 
 fn write_opencode_fallback() -> Option<(PathBuf, bool)> {
-    let path = format!(r"Software\Classes\{OPENCODE_SCHEME}");
     if let Some(exe) = live_registered_exe(STABLE_ID) {
         let ok =
             ru::registry::write_scheme(OPENCODE_SCHEME, crate::default_name(Some("stable")), &exe)
@@ -337,15 +336,7 @@ fn write_opencode_fallback() -> Option<(PathBuf, bool)> {
                 .is_ok();
         return Some((exe, ok));
     }
-    let official = opencode_desktop()?;
-    let key = CURRENT_USER.create(&path).ok()?;
-    let ok = key.set_string("", format!("URL:{OPENCODE_SCHEME}")).is_ok()
-        && key.set_string("URL Protocol", "").is_ok()
-        && key
-            .create(r"shell\open\command")
-            .and_then(|k| k.set_string("", format!("\"{}\" \"%1\"", official.display())))
-            .is_ok();
-    Some((official, ok))
+    None
 }
 
 fn restore_opencode_if_missing() -> Option<String> {
@@ -415,31 +406,4 @@ fn hand_back_opencode() -> Option<String> {
             target.display()
         )
     })
-}
-
-fn opencode_desktop() -> Option<PathBuf> {
-    let uninstall = CURRENT_USER.open(ru::UNINSTALL_KEY).ok()?;
-    let rank = |exe: &Path| {
-        let name = exe.file_name()?.to_str()?;
-        ["opencode.exe", "opencode beta.exe", "opencode dev.exe"]
-            .iter()
-            .position(|known| name.eq_ignore_ascii_case(known))
-    };
-    uninstall
-        .keys()
-        .ok()?
-        .filter_map(|name| uninstall.open(&name).ok()?.get_string("DisplayIcon").ok())
-        .map(|icon| {
-            PathBuf::from(
-                icon.trim()
-                    .trim_matches('"')
-                    .rsplit_once(',')
-                    .map_or(icon.trim(), |(path, _)| path)
-                    .trim_matches('"'),
-            )
-        })
-        .filter(|exe| exe.is_file())
-        .filter_map(|exe| Some((rank(&exe)?, exe)))
-        .min_by_key(|(rank, _)| *rank)
-        .map(|(_, exe)| exe)
 }

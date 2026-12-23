@@ -12,9 +12,16 @@ tool = {"name": "openwork_memories", "description": "Read notes explicitly share
 
 
 def notes():
-    with os.fdopen(os.open(store, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+    if os.name == "nt" and (store.resolve() != store or not store.is_relative_to(Path.home().resolve())):
+        return []
+    flags = os.O_BINARY if os.name == "nt" else os.O_NONBLOCK | os.O_NOFOLLOW
+    with os.fdopen(os.open(store, os.O_RDONLY | flags), "rb") as f:
         info = os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 524288:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 524288:
+            return []
+        if os.name == "nt" and (store.is_symlink() or info.st_nlink != 1):
+            return []
+        if os.name != "nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
             return []
         data = json.load(f)
     if data["version"] != 1 or data["paused"] is not False:

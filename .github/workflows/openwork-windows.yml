@@ -1,0 +1,68 @@
+name: OpenWork Windows preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-preview]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'teslashibe/openwork'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_BUILD_JOBS: "3"
+      OPENCODE_RUNE_VERSION: 0.0.4-rc.10
+      OPENCODE_CLI_VERSION: 2.6.6
+      OPENCODE_RUNE_BUILD_CHANNEL: stable
+      OPENCODE_RUNE_BUNDLE_ID: com.makesmores.openwork
+      OPENCODE_RUNE_WINDOW_TITLE: S’more OpenWork
+      OPENCODE_RUNE_URL_SCHEME: openwork
+      OPENCODE_RUNE_BUNDLE_CLI: "0"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            packages/desktop
+            bundled
+            .github/openwork
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/desktop/target
+          key: openwork-win-x64-${{ hashFiles('packages/desktop/Cargo.lock', 'packages/desktop/rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            openwork-win-x64-${{ hashFiles('packages/desktop/Cargo.lock', 'packages/desktop/rust-toolchain.toml') }}-
+      - name: Prepare the pinned toolchain and version
+        shell: bash
+        working-directory: packages/desktop
+        run: |
+          rustup toolchain install
+          bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+      - name: Package the Windows x64 setup
+        working-directory: packages/desktop
+        shell: pwsh
+        run: ../../.github/openwork/windows.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openwork-windows-x64
+          path: ${{ runner.temp }}/publish/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Capture the installed preview for release review
+        working-directory: packages/desktop
+        shell: pwsh
+        run: ../../.github/openwork/capture.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-install-record
+          path: ${{ runner.temp }}/review/
+          retention-days: 14

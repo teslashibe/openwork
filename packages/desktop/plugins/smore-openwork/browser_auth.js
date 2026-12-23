@@ -54,7 +54,7 @@ with http.server.HTTPServer(("127.0.0.1",0),Callback) as server:
 `;
 
 function listen(Process, onEvent) {
-    const child = Process.Spawn({ program: "python3", args: ["-I", "-u", "-c", LISTEN], timeout: 610 });
+    const child = Process.Spawn({ program: "openwork-python", args: ["-I", "-u", "-c", LISTEN], timeout: 610 });
     let phase = "starting";
     // Process.Output delivers pipe chunks. A JSON line may span several callbacks.
     let buffer = "";

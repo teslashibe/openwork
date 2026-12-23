@@ -1,7 +1,7 @@
 // All OpenWork config updates share the same lock and atomic replace. Patch only
 // the affected JSON values so comments and formatting elsewhere survive.
 const SETUP = `
-import copy, fcntl, json, os, re, sys, tempfile, stat
+import copy, json, os, re, sys, tempfile, stat
 from pathlib import Path
 
 os.umask(0o077)
@@ -11,8 +11,13 @@ home = scratch or str(Path.home())
 folder = Path(home)/".config"/"opencode" if scratch else Path(env.get("OPENCODE_CONFIG_DIR") or Path(env.get("XDG_CONFIG_HOME") or Path(home)/".config")/"opencode")
 folder.mkdir(parents=True, exist_ok=True)
 cfg_dir = str(folder)
-lock = os.open(folder/".openwork.lock", os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW, 0o600)
-fcntl.flock(lock, fcntl.LOCK_EX)
+if os.name == "nt":
+    import openwork_win
+    lock = openwork_win.lock(folder/".openwork.lock")
+else:
+    import fcntl
+    lock = os.open(folder/".openwork.lock", os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX)
 paths = [folder/n for n in ("opencode.jsonc","opencode.json") if os.path.lexists(folder/n)]
 if len(paths)>1:
     raise ValueError("Multiple global configurations")
@@ -87,7 +92,8 @@ if data != original:
     if not paths: after = json.dumps(data, indent=2, ensure_ascii=False)+"\\n"
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".openwork-")
     try:
-        with os.fdopen(fd, "w", encoding="utf8") as f:
+        with os.fdopen(fd, "w", encoding="utf8", newline="") as f:
+            if os.name == "nt": openwork_win.protect(tmp)
             f.write(after)
             f.flush()
             os.fsync(f.fileno())
@@ -104,7 +110,7 @@ async function write(Process, edit, payload) {
     if (!Process || !Process.RunAsync) return failure;
     try {
         const out = await Process.RunAsync({
-            program: "python3",
+            program: "openwork-python",
             args: ["-I", "-c", PREPARE + edit + COMMIT],
             stdin: JSON.stringify(payload),
             timeout: 30,

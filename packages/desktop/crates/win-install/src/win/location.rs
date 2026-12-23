@@ -40,15 +40,13 @@ impl InstallLocation {
         let default = default_root(p);
         let pspec = p.to_spec();
         let Some(spec) = electron::ChannelSpec::for_id(p.id()) else {
-            let registered = updated
-                .then(|| installed_root(p))
-                .flatten()
+            let registered = installed_root(p)
                 .filter(|root| root.is_absolute() && root.join(EXE).is_file());
             let target = if updated {
                 dir.or(registered.as_deref())
                     .or_else(|| default.as_deref().filter(|root| root.join(EXE).is_file()))
             } else {
-                dir.or(default.as_deref())
+                dir.or(registered.as_deref()).or(default.as_deref())
             };
             let Some(target) = target else {
                 return if updated {
@@ -58,6 +56,11 @@ impl InstallLocation {
                 };
             };
             let resolved = ru::checked_path_for(&pspec, target)?;
+            if resolved.join(EXE).exists()
+                && !registered.as_deref().is_some_and(|root| super::same_path(root, &resolved))
+            {
+                return Err("Choose an empty folder or your registered OpenWork installation".into());
+            }
             let mode = InstallMode::SideBySide;
             validate_location(p, &pspec, &resolved, &mode)?;
             return Ok(Some(Self {

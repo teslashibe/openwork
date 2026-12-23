@@ -2,7 +2,8 @@
 // See NOTICE. This hook has no tools, prompt capture, network or write access.
 import { constants } from "node:fs"
 import { open, realpath } from "node:fs/promises"
-import { isAbsolute } from "node:path"
+import { homedir } from "node:os"
+import { isAbsolute, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import { selectProfileItems } from "./profile-select.ts"
 import { findBuiltinSecret, findHighEntropySecret, stripPrivate } from "./redact.ts"
@@ -14,10 +15,16 @@ async function context(directory: string) {
   if (!directory || !isAbsolute(directory)) return
   const folder = await realpath(directory)
   if ((await realpath(store)) !== store) return
-  const file = await open(store, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const windows = process.platform === "win32"
+  if (windows) {
+    const path = relative(await realpath(homedir()), store)
+    if (isAbsolute(path) || path.startsWith("..")) return
+  }
+  const file = await open(store, windows ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = await file.stat()
-    if (!stat.isFile() || stat.size > 524288 || stat.mode & 0o077 || stat.uid !== process.getuid?.()) return
+    if (!stat.isFile() || stat.size > 524288) return
+    if (windows ? stat.nlink !== 1 : stat.mode & 0o077 || stat.uid !== process.getuid?.()) return
     const data = JSON.parse(await file.readFile("utf8"))
     if (data.version !== 1 || data.paused !== false || !Array.isArray(data.notes)) return
     const visible = data.notes.filter((note: Note) =>

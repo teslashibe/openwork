@@ -16,6 +16,10 @@ const PROVIDER_PACKAGE = "@opencode/ai/providers/openai-compatible";
 const CREDITS_PER_DOLLAR = 1000;
 
 const UPDATE = `
+if os.name == "nt" and payload["identity"]:
+    desktop = Path(sys.executable).parent.parent / "opencode-desktop.exe"
+    if not desktop.is_file(): raise ValueError("Missing OpenWork installation")
+    payload["identity"]["command"][0] = str(desktop)
 for section, key in (("providers","provider"), ("identities","identity")):
     if payload[key]:
         data.setdefault(section, {})["smore"] = payload[key]

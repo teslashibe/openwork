@@ -41,7 +41,7 @@ const DEFAULT_SQUAD = {
 function toolCountSentence(count) {
     const words = ["Zero", "One", "Two", "Three", "Four"];
     const w = words[count] || String(count);
-    return `${w} ${count === 1 ? "tool" : "tools"} found on this Mac`;
+    return `${w} ${count === 1 ? "tool" : "tools"} found on this computer`;
 }
 
 function basenameOf(p) {
@@ -53,9 +53,9 @@ function basenameOf(p) {
 function parentHintOf(p) {
     const trimmed = String(p || "").replace(/[\\/]+$/, "");
     const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-    if (idx <= 0) return "On this Mac";
+    if (idx <= 0) return "On this computer";
     const parent = basenameOf(trimmed.slice(0, idx));
-    return parent ? `In ${parent}` : "On this Mac";
+    return parent ? `In ${parent}` : "On this computer";
 }
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -287,7 +287,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // The S’more account on this Mac. The session is in the keychain; the store only remembers
     // whose it is, so it is checked against the server at launch.
     const session = smoreAuth.create(
-        { Http, Secrets, Process },
+        { Http, Secrets, Process, App },
         App && typeof App.Arg === "function" ? App.Arg("openwork-auth-origin") : "",
     );
     // The account's workspace, credits and models (`account_ui.js`). It registers Settings ›
@@ -937,18 +937,18 @@ module.exports = plugin.defineWindow((ctx) => {
                         : "Enter the code from your authenticator app"
                     : step === "setup"
                         ? "Your workspace asks for it, and you set it up in the web app"
-                        : "To use S’more OpenWork on this Mac";
+                        : "To use S’more OpenWork on this computer";
         const cool = uiState.authCool;
 
         let fields = null;
         let action = null;
         let links = null;
         if (step === "browser") {
-            fields = ui.text(browser.match ? `Confirm ${browser.match} in your browser to connect this Mac` : "Opening your browser…",
+            fields = ui.text(browser.match ? `Confirm ${browser.match} in your browser to connect this computer` : "Opening your browser…",
                 { size: 15, lineHeight: 22, wrap: true, color: "text-strong" });
             action = ui.button({ key: "auth-browser-restart", text: "Start again", variant: "primary", loading: busy,
                 onPress: view.Handler(() => startAuth(mode)) });
-            links = !busy ? authLink("auth-native", "Use an email code on this Mac", view.Handler(() => startAuth(mode, true))) : null;
+            links = !busy ? authLink("auth-native", "Use an email code instead", view.Handler(() => startAuth(mode, true))) : null;
         } else if (step === "retry") {
             action = ui.button({ key: "smore-auth-retry", text: "Retry", variant: "primary", loading: busy,
                 onPress: view.Handler(async () => {
@@ -1376,8 +1376,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
                 // Compute header (`title`, `description`, `stepNumber`).
                 let headerTitle = "Bring your set-up over";
-                let headerLine = uiState.scan === "pending" ? "Looking for tools on this Mac" :
-                    uiState.scan === "failed" ? "Couldn’t check this Mac. Retry or start fresh" : toolCountSentence(uiState.tools.length);
+                let headerLine = uiState.scan === "pending" ? "Looking for tools on this computer" :
+                    uiState.scan === "failed" ? "Couldn’t check this computer. Retry or start fresh" : toolCountSentence(uiState.tools.length);
                 let stepNum = 1;
 
                 if (step === "memories") {
@@ -1407,7 +1407,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     const pv = providers.FLOWS[uiState.prov] || providers.FLOWS.anti;
                     if (pv.kind === "local") {
                         const up = Boolean(uiState.localStatus[pv.key] && uiState.localStatus[pv.key].running);
-                        headerLine = up ? `${pv.name} is running on this Mac` : `${pv.name}’s server isn’t running`;
+                        headerLine = up ? `${pv.name} is running locally` : `${pv.name}’s server isn’t running`;
                     } else {
                         headerLine = pv.line;
                     }
@@ -1530,7 +1530,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 label: "Items copied",
                             }),
                         ]),
-                    ] : [ui.text(`Archiving up to ${tot} items on this Mac…`, { size: 14, color: "text-weak" })];
+                    ] : [ui.text(`Archiving up to ${tot} items on this computer…`, { size: 14, color: "text-weak" })];
                     footerRight = [
                         ui.button({
                             key: "bringing-disabled",
@@ -1974,7 +1974,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             parts.listRow({
                                 key: "connect-own-key",
                                 title: "API key",
-                                description: "Kept on this Mac",
+                                description: "Kept on this computer",
                                 right: ui.field({
                                     key: "connect-own-key-input",
                                     editor: ownKeyEditor,
@@ -2206,7 +2206,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             key: "dir-radio-folder",
                             leading: parts.iconTile("folder", false),
                             title: "Use a folder I already have",
-                            description: "Documents, notes, a website, anything on this Mac",
+                            description: "Documents, notes, a website or any other local project",
                             checked: uiState.dirMode === "folder",
                             onSelect: view.Handler(() => {
                                 uiState.dirMode = "folder";

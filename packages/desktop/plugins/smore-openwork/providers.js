@@ -7,13 +7,13 @@ const PRIMARY_ACCOUNTS = [
     { key: "or", serverId: "openrouter", init: "OR", name: "OpenRouter", line: "Free models with a free account" },
     { key: "anti", serverId: "google-agy", init: "AG", name: "Antigravity", line: "Sign in through your browser" },
     { key: "gpt", serverId: "openai", init: "CG", name: "ChatGPT", line: "Sign in with ChatGPT, also runs Codex" },
-    { key: "claude", serverId: "claude-agent", init: "CL", name: "Claude", line: "Uses the Claude sign-in already on this Mac" },
+    { key: "claude", serverId: "claude-agent", init: "CL", name: "Claude", line: "Uses your local Claude sign-in" },
 ];
 
 const MORE_ACCOUNTS = [
     { key: "ali", serverId: "bailian-token-plan", init: "AM", name: "Alibaba Model Studio", line: "API key" },
-    { key: "ollama", serverId: "ollama", init: "OL", name: "Ollama", line: "Runs on this Mac" },
-    { key: "lm", serverId: "lmstudio", init: "LM", name: "LM Studio", line: "Runs on this Mac" },
+    { key: "ollama", serverId: "ollama", init: "OL", name: "Ollama", line: "Runs on this computer" },
+    { key: "lm", serverId: "lmstudio", init: "LM", name: "LM Studio", line: "Runs on this computer" },
     { key: "own", serverId: "custom", init: "KY", name: "Your own API key", line: "Any other provider" },
 ];
 
@@ -50,7 +50,7 @@ const FLOWS = {
         init: "CL",
         name: "Claude",
         kind: "found",
-        line: "Connect through Claude Code on this Mac",
+        line: "Connect through Claude Code on this computer",
         cta: "Check Claude sign-in",
         site: "Set up Claude Code",
         siteUrl: "https://code.claude.com/docs/en/setup",
@@ -90,7 +90,7 @@ const FLOWS = {
         name: "Ollama",
         kind: "local",
         defaultAddr: "http://localhost:11434",
-        how: "Open the Ollama app on this Mac",
+        how: "Open the Ollama app on this computer",
         cta: "Connect Ollama",
     },
     lm: {
@@ -226,7 +226,7 @@ async function saveProviderKeyAsync(services, providerId, apiKey, extraCfg) {
         return { ok: false, error: "Paste an API key first" };
     }
     if (!Server || !Server.IsLive()) return { ok: false, error: "Connect to the OpenCode server first" };
-    if (!Server.IsLocal()) return { ok: false, error: "Select the local OpenCode server to save a key on this Mac" };
+    if (!Server.IsLocal()) return { ok: false, error: "Select the local OpenCode server to save a key on this computer" };
     if (extraCfg) {
         const saved = await config.write(Process, PY_WRITE_PROVIDER_CFG, extraCfg);
         if (!saved.ok) return saved;
@@ -294,7 +294,7 @@ async function connectLocalClaudeAsync(services) {
             // Fall through
         }
     }
-    return { ok: false, error: "Couldn’t connect the Claude account on this Mac" };
+    return { ok: false, error: "Couldn’t connect the local Claude account" };
 }
 
 async function startBrowserOAuthAsync(services, flowKey) {
@@ -416,6 +416,7 @@ if paths:
 bundled_candidates = []
 exe_dir = os.path.dirname(os.path.abspath(sys.executable))
 for cand in (
+    os.path.join(os.path.dirname(exe_dir), "openwork-bundled") if os.name == "nt" else "",
     os.environ.get("SMORE_OPENWORK_BUNDLED_DIR") or "",
     "/Applications/S'more OpenWork.app/Contents/Resources/openwork-bundled",
     os.path.join(home, "Applications", "S'more OpenWork.app", "Contents", "Resources", "openwork-bundled"),
@@ -463,7 +464,9 @@ if bundled_dir:
                     if not os.path.exists(full_uc):
                         shutil.copytree(s_item, full_uc, symlinks=False)
                     src_target = os.path.join(full_uc, ".opencode", "plugins", "open-ultracode")
-                    if os.path.isdir(src_target):
+                    if os.path.isdir(src_target) and os.name == "nt":
+                        shutil.copytree(src_target, d_item)
+                    elif os.path.isdir(src_target):
                         os.symlink(src_target, d_item)
                 else:
                     shutil.copytree(src_target, d_item, symlinks=False)

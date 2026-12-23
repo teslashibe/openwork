@@ -1,5 +1,4 @@
 """Local memory review for OpenWork. Requests and responses travel over stdio."""
-import fcntl
 import hashlib
 import json
 import os
@@ -29,10 +28,15 @@ def check(condition, message="Reload Memories and try again"):
 
 def read(path, limit, private=False):
     check(path.is_absolute() and path.resolve() == path)
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+    flags = os.O_BINARY if os.name == "nt" else os.O_NONBLOCK | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, os.O_RDONLY | flags), "rb") as f:
         meta = os.fstat(f.fileno())
-        check(stat.S_ISREG(meta.st_mode) and meta.st_size <= limit and meta.st_uid == os.getuid())
-        check(not private or meta.st_mode & 0o077 == 0, "Check the permissions on the private memory file")
+        check(stat.S_ISREG(meta.st_mode) and meta.st_size <= limit)
+        if os.name == "nt":
+            check(path.is_relative_to(home) and not path.is_symlink() and meta.st_nlink == 1)
+        else:
+            check(meta.st_uid == os.getuid())
+            check(not private or meta.st_mode & 0o077 == 0, "Check the permissions on the private memory file")
         raw = f.read(limit + 1)
         check(len(raw) <= limit)
         return raw
@@ -55,9 +59,16 @@ def install():
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
-    check({p.name for p in plugin.iterdir()} == set(files) and
-          all(read(plugin / name, 131072) == (resources / name).read_bytes() for name in files),
-          "The memory plugin differs from this app. Check your OpenCode plugins folder")
+    # rc.9 installed the Unix-only readers. Do not replace them or accept custom edits.
+    previous = {
+        "index.ts": "878e7d28f8a136fef557dfba1b9011ce276b81975e033999b8e1b7b4bf94ce02",
+        "mcp.py": "8307489dc37716d7cde34e356374d7571a68f37a1dc1f9e9125de14667ef259e",
+    } if os.name != "nt" else {}
+    message = "The memory plugin differs from this app. Check your OpenCode plugins folder"
+    check({p.name for p in plugin.iterdir()} == set(files), message)
+    for name in files:
+        installed = read(plugin / name, 131072)
+        check(installed == (resources / name).read_bytes() or digest(installed) == previous.get(name), message)
 
 
 def candidates(sources):
@@ -103,7 +114,7 @@ def save(data, req):
         check(isinstance(folder, str) and Path(folder).is_absolute() and Path(folder).is_dir(),
               "Choose an existing project folder")
         folder = str(Path(folder).resolve())
-        check(folder not in ("/", str(home)), "Choose a specific project folder")
+        check(Path(folder) != home and Path(folder).parent != Path(folder), "Choose a specific project folder")
     check(type(req["enabled"]) is bool and type(req["share"]) is bool)
     origin = old.get("origin") if old else None
     if "source" in req:
@@ -125,6 +136,8 @@ def save(data, req):
 def run(req):
     action = req["action"]
     check(config.is_absolute() and config.resolve() == config, "Check your OpenCode configuration folder")
+    if os.name == "nt":
+        check(config.is_relative_to(home), "Keep your OpenCode configuration in your user profile")
     if action == "browse":
         page = max(0, int(req["page"]))
         items = []
@@ -137,8 +150,13 @@ def run(req):
         return preview(req)
     if action != "list":
         config.mkdir(parents=True, exist_ok=True)
-        lock = os.open(config / ".openwork-memory.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.name == "nt":
+            import openwork_win
+            lock = openwork_win.lock(config / ".openwork-memory.lock")
+        else:
+            import fcntl
+            lock = os.open(config / ".openwork-memory.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
     raw = read(store, 524288, True) if os.path.lexists(store) else b""
     data = json.loads(raw) if raw else dict(version=1, paused=False, notes=[])
     check(data["version"] == 1 and type(data["paused"]) is bool and isinstance(data["notes"], list))
@@ -171,6 +189,8 @@ def run(req):
         fd, tmp = tempfile.mkstemp(dir=config, prefix=".memory-")
         try:
             with os.fdopen(fd, "wb") as out:
+                if os.name == "nt":
+                    openwork_win.protect(tmp)
                 out.write(raw)
                 out.flush()
                 os.fsync(out.fileno())
