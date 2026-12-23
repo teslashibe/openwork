@@ -9,18 +9,6 @@ using System.Runtime.InteropServices;
 public static class OpenWorkDialog {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern bool PostMessage(IntPtr window, uint message, IntPtr button, IntPtr data);
-    private delegate bool Callback(IntPtr window, IntPtr data);
-    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, Callback visit, IntPtr data);
-    [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr window);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
-    public static bool HasButton(IntPtr parent, int id) {
-        bool seen = false;
-        EnumChildWindows(parent, (window, _) => {
-            if (GetDlgCtrlID(window) == id && IsWindowVisible(window)) seen = true;
-            return !seen;
-        }, IntPtr.Zero);
-        return seen;
-    }
 }
 '@
 function Click-OpenWorkButton($Child, $Title, $Button) {
@@ -28,7 +16,10 @@ function Click-OpenWorkButton($Child, $Title, $Button) {
     while (!$Child.HasExited -and $timer.Elapsed.TotalSeconds -lt 90) {
         $Child.Refresh()
         $window = $Child.MainWindowHandle
-        if ($window -ne 0 -and $Child.MainWindowTitle -ceq $Title -and [OpenWorkDialog]::HasButton($window, $Button)) {
+        # TaskDialog uses DirectUI. Its buttons need not have child HWNDs.
+        # first_start writes "Windows checked" only on the installed page.
+        $ready = $Button -ne 102 -or (Select-String -Path "$Out/dialog-install.log" -SimpleMatch "[setup pid $($Child.Id)] Windows checked " -Quiet)
+        if ($window -ne 0 -and $Child.MainWindowTitle -ceq $Title -and $ready) {
             # On Finish, uncheck "Launch" so that setup exits without a second app instance.
             if ($Button -eq 102 -and ![OpenWorkDialog]::PostMessage($window, 1137, [IntPtr]::Zero, [IntPtr]::Zero)) { throw 'Cannot uncheck Launch' }
             if (![OpenWorkDialog]::PostMessage($window, 1126, [IntPtr]$Button, [IntPtr]::Zero)) { throw 'Cannot click button' }
