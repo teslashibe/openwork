@@ -327,7 +327,9 @@ exports.create = function create(ctx) {
     const Images = ctx.GetService("Images");
     let Shaders = null;
     try {
-        Shaders = ctx.GetService("Shaders");
+        // A custom shader forces even a software-only Windows window onto DX12 WARP.
+        // Keep the same illustration at rest on Windows, including the sign-up page.
+        if (ctx.GetService("App").Platform !== "windows") Shaders = ctx.GetService("Shaders");
     } catch (_err) {
         Shaders = null;
     }

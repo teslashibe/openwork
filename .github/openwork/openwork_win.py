@@ -23,5 +23,12 @@ def protect(path):
     sid = next(csv.reader([info.decode("ascii", "replace")]))[-1]
     if not re.fullmatch(r"S-1-(?:\d+-)+\d+", sid):
         raise ValueError("Cannot determine Windows user")
-    subprocess.run([system / "icacls.exe", path, "/inheritance:r", "/grant:r", f"*{sid}:F"],
-                   check=True, stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+    def apply(*args):
+        subprocess.run([system / "icacls.exe", path, *args], check=True,
+                       stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+
+    grant = "(OI)(CI)F" if Path(path).is_dir() else "F"
+    apply("/inheritance:r", "/grant:r", f"*{sid}:{grant}")
+    # Python 3.13 can also create explicit entries for SYSTEM, Administrators
+    # and OWNER RIGHTS. Only the signed-in user's grant should remain.
+    apply("/remove:g", "*S-1-5-18", "*S-1-5-32-544", "*S-1-3-4")

@@ -61,7 +61,8 @@ try {
         "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($root, $_.Path))"
     } | Set-Content "$review/installed.txt"
     $env:RUNE_DIRS_ROOT = Join-Path $env:RUNNER_TEMP 'window'
-    Run $exe "--no-local-server --launch-marks --launch-trace `"$review\window.json`" --launch-trace-quit 1500"
+    $env:RUNE_GPU_LOG = '1'
+    Run $exe "--no-local-server --launch-marks --launch-trace `"$review\window.json`" --launch-trace-quit 8000"
     # Record the real guest flow in an empty profile before rendering the named screens.
     $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'OpenWork Guest René'
     $script = Join-Path $env:RUNNER_TEMP 'guest.json'

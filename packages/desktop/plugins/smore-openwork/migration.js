@@ -139,6 +139,9 @@ base = os.environ.get("SMORE_OPENWORK_IMPORT_DEST") or os.path.join(home, ".conf
 if os.path.realpath(base) != os.path.abspath(base): raise ValueError("Unexpected archive path")
 os.makedirs(base, exist_ok=True)
 dest_root = tempfile.mkdtemp(prefix="archive-", dir=base)
+if os.name == "nt":
+    import openwork_win
+    openwork_win.protect(dest_root)
 
 copied = 0
 skipped = 0
