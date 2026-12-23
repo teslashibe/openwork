@@ -26,14 +26,9 @@ if ($env:CHECK_REMOVAL -eq '1') {
         "$name exit=$($child.ExitCode) receipt=$(Test-Path "$root/install.json") entry=$(Test-Path $key)" | Tee-Object -FilePath "$out/plan-results.txt" -Append
         if (!(Test-Path "$root/install.json") -or !(Test-Path $key)) { throw 'Plan disturbed the install' }
     }
-    $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'Launch connected René'
-    $env:OPENCODE_CONFIG_DIR = Join-Path $env:RUNE_DIRS_ROOT '.config\opencode'
-    foreach ($name in 'connected','second') {
-        $child = Start-Process $app -ArgumentList "--launch-trace `"$out\$name.json`" --launch-trace-quit 15000" -PassThru
-        if (!$child.WaitForExit(120000)) { $child.Kill(); throw "$name timed out" }
-        "$name $($child.Id) $($child.ExitCode)" | Add-Content "$out/launches.txt"
-    }
-    Remove-Item Env:RUNE_DIRS_ROOT,Env:OPENCODE_CONFIG_DIR
+    $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'OpenWork Review René'
+    & "$PSScriptRoot/connected.ps1" $app $out
+    Remove-Item Env:RUNE_DIRS_ROOT
 }
 try {
     if ($env:CHECK_REMOVAL -ne '1') {
