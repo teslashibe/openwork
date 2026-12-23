@@ -42,9 +42,15 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP/setup.zip" "$env:RUNNER_TEMP/publish"
           New-Item -ItemType Directory "$env:RUNNER_TEMP/runtime" | Out-Null
           $build[0] | Select-Object id,name,digest,size_in_bytes,workflow_run | ConvertTo-Json -Depth 3 | Set-Content "$env:RUNNER_TEMP/runtime/build.json"
-      - name: Capture the installed helpers in a disposable Windows profile
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: 1e3e56625b7b1f83281a1a8133135e2ac504adb5
+          path: candidate
+          sparse-checkout: .github/openwork
+      - name: Compare rendering with OpenCode and inspect candidate file permissions separately
         shell: pwsh
-        run: .github/openwork/runtime.ps1
+        run: .github/openwork/control.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
