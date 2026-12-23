@@ -1,22 +1,24 @@
 # S’more OpenWork
 
-S’more OpenWork adds a first-run setup guide, the Field Guide theme and team tools to OpenCode for macOS (`anomalyco/opencode` `v2.6.6`)
+S’more OpenWork adds a setup guide, the Field Guide theme and team tools to OpenCode for macOS and Windows (`anomalyco/opencode` `v2.6.6`)
 
 The desktop app is free. Select **No sign in** to use it without a S’more account. You can connect your own provider or choose **Set up later**. S’more cloud plans and model credits are optional.
 
 ## Navigation and appearance
 
-New profiles follow the system appearance and open in Sidebar with sessions grouped by Status and team members visible. The titlebar switch and ⇧⌘B move between Sidebar and top tabs. OpenWork remembers the layout. A narrow window uses a drawer, and Settings has its own navigation. Existing profiles keep their saved layout and grouping.
+New profiles follow the system appearance and open in Sidebar with sessions grouped by Status and team members visible. Switch between Sidebar and top tabs from the title bar, or press Shift+Command+B on Mac or Ctrl+Shift+B on Windows. OpenWork remembers the layout. A narrow window uses a drawer, and Settings has its own navigation. Existing profiles keep their saved layout and grouping.
 
 Home, Search sessions, New session, Automations, Settings and Help are available in both layouts. Use the session header for actions such as mute, copy and export. A command approval defaults to **Allow once**. If the runtime offers a lasting rule, the prompt shows the patterns it covers and puts **Allow always** in the menu.
 
-## Memories on Mac
+<a id="memories-on-mac"></a>
+
+## Memories
 
 If you write release notes for one repository, you can save “Start with what changed for users” for that folder. For a preference you want in every project, select **Personal · all folders**.
 
 1. Open **Settings → Memories** or type `/memories`. Choose **New memory** to write a note. To bring one over, choose **Import**, select the source and open a file with **Review**. During setup, select a source with memory files and choose **Review memories**.
 2. Keep just the text you want, up to 1,200 characters. Check the project folder or choose **Personal**. Project recall uses that exact folder. Other folders, including separate worktrees, won't receive it.
-3. Choose **Add memory** to save the note on this Mac. **Use in model requests** starts off. When you turn it on, the local OpenCode server includes the note in requests to the selected model, including requests from connected clients. The server normally picks up the first note while it’s running. If the note doesn’t appear, check its scope and use `/reload` in OpenCode.
+3. Choose **Add memory** to save the note on this computer. **Use in model requests** starts off. When you turn it on, the local OpenCode server includes the note in requests to the selected model, including requests from connected clients. The server normally picks up the first note while it’s running. If the note doesn’t appear, check its scope and use `/reload` in OpenCode.
 4. Use **Disable** for one note or **Pause all** to stop recall and sharing. **Edit** lets you change the text, change its scope or remove it. These changes apply to future requests. They leave source files, past messages and any copies a provider received intact.
 
 OpenWork never turns a conversation into a saved memory automatically. **Save archive** is separate from importing notes. If a file changes during review, open it again. Leave passwords, keys and other sensitive information out of your notes.
@@ -24,11 +26,11 @@ OpenWork never turns a conversation into a saved memory automatically. **Save ar
 <details>
 <summary>Storage, import locations and optional MCP access</summary>
 
-The Mac app uses Python 3 for local file operations. It looks for Markdown files under `~/.claude/projects/*/memory/`, `~/.codex/memories/` and `~/.config/opencode/memories/`. Each file opens separately for review. The preview accepts UTF-8 files up to 64 KiB.
+The Mac app needs Python 3. The Windows installer includes Python 3.13.17. OpenWork looks for Markdown files under `~/.claude/projects/*/memory/`, `~/.codex/memories/` and `~/.config/opencode/memories/`. Each file opens separately for review. The preview accepts UTF-8 files up to 64 KiB.
 
 On first save, OpenWork adds a read-only context plugin at `plugins/smore-openwork-memory/` inside your OpenCode configuration directory. OpenCode clients using that directory share the same recall settings. The default directory is `~/.config/opencode`. The app respects `OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME`. It stores up to 100 notes in `.openwork-memory.json`, a local, unencrypted file with owner-only permissions. You can enable up to five personal notes and eight per project.
 
-To share a note with an MCP client, enable it and check **Also share with connected MCP tools**. Configure your client to run `python3 -I` with the absolute path to `plugins/smore-openwork-memory/mcp.py` as its next argument. Supply your project's absolute folder as a final argument to include shared notes for that project. Without it, only shared personal notes are available. The `openwork_memories` tool can read those notes. It has no save or delete command.
+To share a note with an MCP client, enable it and check **Also share with connected MCP tools**. Configure your client to run `python3 -I` with the absolute path to `plugins/smore-openwork-memory/mcp.py` as its next argument. On Windows, use the full path to `python\python.exe` in the OpenWork installation and keep your OpenCode configuration inside your user profile. Supply your project's absolute folder as a final argument to include shared notes for that project. Without it, only shared personal notes are available. The `openwork_memories` tool can read those notes. It has no save or delete command.
 
 This integration adapts the context hook from [Open-Memex 0.14.0](https://github.com/stoneskin/open-memex) and uses its preference selection and secret detection. It uses a separate store and omits automatic capture, indexing and model write tools. See the [notice](bundled/openwork-memory/NOTICE) and [Apache 2.0 license](bundled/openwork-memory/LICENSE).
 
@@ -43,7 +45,7 @@ OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`
 - `ctx.AddTheme` (`smore`, `S’more`): Light mode uses Paper (`#FBFAF6`) and Ink (`#2F382E`). Dark mode uses neutral gray surfaces (`#080808`, `#161616`, `#242424`) with light text (`#EDEDED`). Both use Flame (`#FF6A2B`) for primary actions. The built-in OpenCode theme (`oc-2`) remains available.
 - `ctx.AddSlot` (`window.overlay`): The welcome screen uses the winter camp scene in light and dark mode. The scene stays still when the system requests reduced motion. Sign-up and sign-in open in the default browser. The app also offers a native email code and a guest path.
 - `ctx.AddDialog` (`setup`, `signin`): Four-step setup wizard:
-  1. `Bring your set-up over`: Select any combination of Claude Code, Codex and OpenCode. All sources and past sessions start unchecked. Choose which instructions, skill guides, tool names and transcripts to save in a private local archive under `~/.config/smore-openwork/imported`, or select **Start fresh** to skip the archive. Review it in Finder from the results page or the command palette. Nothing runs automatically. The archive omits tool settings and environment values. Instructions and transcripts may still contain sensitive text. Each archive includes at most 200 transcripts per tool and an index of up to 500 OpenCode sessions.
+  1. `Bring your set-up over`: Select any combination of Claude Code, Codex and OpenCode. All sources and past sessions start unchecked. Choose which instructions, skill guides, tool names and transcripts to save in a private local archive under `~/.config/smore-openwork/imported`, or select **Start fresh** to skip the archive. Open it in Finder or File Explorer from the results page or command palette. Nothing runs automatically. The archive omits tool settings and environment values. Instructions and transcripts may still contain sensitive text. Each archive includes at most 200 transcripts per tool and an index of up to 500 OpenCode sessions.
   2. `Connect your models`: Choose S’more, Venice, Antigravity, ChatGPT, Claude Code, Alibaba Model Studio, OpenRouter, Ollama, LM Studio or an OpenAI-compatible endpoint. Claude uses the local Claude Code sign-in. Custom providers need the exact model ID. Browser connections depend on the methods the local runtime offers.
   3. `Squad`: Choose a lead model, a team member model and a count (`2, 3, 4, 6, 8, 12`). `/squad` opens Settings. `/openwork-team <task>` asks the lead to delegate to the configured number of `openwork-member` subagents. The lead model controls the actual tool calls. Check child sessions for progress.
   4. `Choose where to work`: Starts in `~/Documents/OpenWork`, picks an existing folder, or clones a GitHub repository.
@@ -58,6 +60,14 @@ OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`
 
 - Providers: `venice` (`Grok 4.7`, `DeepSeek V4 Pro 0813`, `Kimi K3`), `bailian-token-plan` (`Alibaba Cloud Model Studio` 22-model catalog), and `@anthonyhaussman/opencode-agy-auth`.
 - Team extensions and skills: `smore-sessions`, `open-ultracode`, `opencode-artifact-viewer`, `opencode-split`, `opencode-voice-dictation`, and S’more agents, commands, and skills.
+
+## Building the Windows preview
+
+Use the fork’s [Windows workflow](.github/workflows/openwork-windows.yml) on a clean Windows x64 runner. It stamps the desktop version, builds the Rust launcher and library with `release-thin` and PGO off, then packages the OpenCode CLI, embedded Python and `bundled/` into a per-user installer. The build script checks both downloaded archives against pinned SHA-256 values. Run desktop scripts from `packages/desktop`.
+
+Review `openwork-windows-x64` and `windows-install-record` together. Compare the installer checksum with `SHA256SUMS.txt` and check the installed files, setup screens, OpenCode registration, memory permissions, reinstall and removal before publishing. The workflow has read-only repository access. Publishing is a separate step.
+
+The preview uses `com.makesmores.openwork` and `openwork://`. It installs by default in `%LOCALAPPDATA%\Programs\com.makesmores.openwork`. Keep work files elsewhere because setup replaces that directory. To update, quit OpenWork and run the new installer from the [download page](https://makesmores.com/openwork/). To uninstall, open **Settings → Apps → Installed apps** and select **S’more OpenWork**. Sign out first if you used a S’more account.
 
 ## Building the macOS app
 
@@ -102,22 +112,22 @@ Quit OpenWork, open the new Mac disk image and replace S’more OpenWork in Appl
 
 ## Signing in to S’more
 
-OpenWork uses `https://app.makesmores.com/app/desktop/openwork`. Check the matching code, account and workspace in the browser before approving this Mac. Agents issues a single-use approval that expires after 90 seconds. `browser_auth.js` starts a temporary listener on `127.0.0.1` for up to ten minutes. The app sends the approval, state and PKCE verifier to `POST /auth/device/exchange`. Agents rechecks the session and workspace membership before issuing a device token.
+OpenWork uses `https://app.makesmores.com/app/desktop/openwork`. Check the matching code, account and workspace in the browser before approving this computer. Agents issues a single-use approval that expires after 90 seconds. `browser_auth.js` starts a temporary listener on `127.0.0.1` for up to ten minutes. The app sends the approval, state and PKCE verifier to `POST /auth/device/exchange`. Agents rechecks the session and workspace membership before issuing a device token.
 
 The cloud link reuses a matching browser session. A different account or workspace requires an explicit choice. An expired browser session goes through Agents sign-in. The device token stays out of browser URLs and cannot sign in to the web app.
 
 The email-code fallback uses these routes:
 
-1. `POST /auth/device/code` to email a six-digit code, then `POST /auth/device/verify` with the code and this Mac’s name.
+1. `POST /auth/device/code` to email a six-digit code, then `POST /auth/device/verify` with the code and the computer’s name.
 2. `POST /auth/device/second-step` with an authenticator code or a backup code when the account has two-step sign-in. The short-lived token from step 1 goes with it as a bearer.
 3. `GET /api/me` to read the signed-in account, and `POST /auth/logout` to sign out, each with the device token as a bearer.
 4. `GET /api/workspaces`, `GET /api/billing/models`, `POST /api/billing/model-checkout`, `GET /api/billing/model-checkouts/{id}` and the model gateway under `/api/models/v1`, each with the device token as a bearer and the chosen workspace in `X-Workspace-ID`.
 
 A successful sign-in returns a restricted bearer token (`smd_…`). Agents stores its hash and lists the device in Security. Sign out there or call `POST /auth/logout` to revoke it before it expires.
 
-The plugin stores the device token through `Secrets` in the macOS Keychain. If that write fails, the plugin keeps its copy in memory. The model gateway uses a separate Keychain item, described below. The short-lived token between the email code and the second step stays in memory. The app discards legacy web sessions from 0.0.2 on first read and asks you to sign in again. Accounts that require two-step enrollment finish setup in the browser.
+The plugin stores the device token through `Secrets` in macOS Keychain or Windows Credential Manager. If that write fails, the plugin keeps its copy in memory. The model gateway uses a separate item, described below. The short-lived token between the email code and the second step stays in memory. The app discards legacy web sessions from 0.0.2 on first read and asks you to sign in again. Accounts that require two-step enrollment finish setup in the browser.
 
-For local testing, `--openwork-auth-origin http://127.0.0.1:<port>` or `http://localhost:<port>` points sign-in at a loopback server. These sessions skip the production Keychain credential and use a separate gateway service. Other origins fall back to production.
+For local testing, `--openwork-auth-origin http://127.0.0.1:<port>` or `http://localhost:<port>` points sign-in at a loopback server. These sessions skip the production credential. macOS uses a separate gateway service for them. Windows disables gateway sharing for loopback sign-ins. Other origins fall back to production.
 
 ## S’more models and credits
 
@@ -128,9 +138,9 @@ After sign-in the app checks `GET /api/workspaces` for the workspace approved in
 Once you choose a workspace, the app reads `GET /api/billing/models` and `GET /api/models/v1/models`. When models are available, the app sets two entries in the runtime’s global config (`opencode.json` or `opencode.jsonc` under `OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`):
 
 - `providers.smore`: the gateway at `{origin}/api/models/v1`, the header `X-Workspace-ID`, the gateway’s model list with each price turned from credits into US dollars for a million tokens (1,000 credits are $1), and `identity: "smore"`.
-- `identities.smore`: a command the runtime runs to get the bearer token, `/usr/bin/security find-generic-password -s smore-openwork.model-gateway -a <name> -w`.
+- `identities.smore`: a command the runtime runs to get the bearer token. macOS uses `/usr/bin/security find-generic-password -s smore-openwork.model-gateway -a <name> -w`. Windows uses the absolute path to the installed `opencode-desktop.exe` with `--openwork-model-identity <name>`.
 
-The plugin copies the device token into a second Keychain item for `/usr/bin/security`, passing the token on standard input. **Any program running as the same macOS user can read that second item through `/usr/bin/security` without a prompt.** Each sign-in uses a new item name because the runtime caches the command’s answer for five minutes. Signing out attempts to remove the shared item and both config entries. Revoke the device in Security if the Mac was offline or cleanup failed.
+The plugin copies the device token into a second Keychain or Credential Manager item. **Other programs running under your user account can read this copy without a prompt.** Each sign-in uses a new item name because the runtime caches the command’s answer for five minutes. Signing out attempts to remove the shared item and both config entries. Revoke the device in Security if the computer was offline or cleanup failed.
 
 `config.js` serializes provider, gateway and Squad edits with a file lock. It preserves unrelated keys, comments and trailing commas in `opencode.json` or `opencode.jsonc`, checks the edited content and replaces the file atomically. An unreadable file, a symlink, duplicate keys or both filenames present stop the edit. First-launch defaults apply only when neither file exists. The Mac helpers require Python 3.
 
