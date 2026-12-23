@@ -35,6 +35,13 @@ try {
         if (!$tree.Contains("`"$label`"")) { throw "Missing guest option: $label" }
         $label | Add-Content "$Out/guest-options.txt"
     }
+    # Repeat onboarding through Open the app, using a separate empty guest profile.
+    '{"events":[{"type":"tap","key":"welcome-skip","t":1.5},{"type":"tap","key":"bring-start-fresh","t":4},{"type":"tap","key":"models-later","t":6},{"type":"tap","key":"folder-open-app","t":8}]}' | Set-Content $script
+    Launch 'workspace' "--live --no-local-server --scheme light --size 1440x900 --script `"$script`" --realtime --at 12 --snap `"$Out\workspace.png`""
+    $workspace = Join-Path $env:RUNE_DIRS_ROOT 'Documents\OpenWork'
+    if (!(Test-Path $workspace -PathType Container)) { throw 'Guest setup failed to create its workspace' }
+    $workspace | Set-Content "$Out/guest-workspace.txt"
+    (Get-Content "$env:RUNE_DIRS_ROOT/.config/opencode/opencode.json" -Raw | ConvertFrom-Json).providers.PSObject.Properties.Name | Set-Content "$Out/guest-providers.txt"
     # Let the installed app start its bundled local server as on a normal first launch.
     $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'Launch connected René'
     $env:OPENCODE_CONFIG_DIR = Join-Path $env:RUNE_DIRS_ROOT '.config\opencode'
