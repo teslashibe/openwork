@@ -18,17 +18,17 @@ try {
     $env:OPENCODE_CONFIG_DIR = Join-Path $env:RUNE_DIRS_ROOT '.config\opencode'
     $start = [Diagnostics.ProcessStartInfo]::new($App, "--launch-marks --launch-trace `"$Out\connected.json`" --launch-trace-quit 15000")
     $start.UseShellExecute = $false
-    $start.RedirectStandardError = $true
+    $start.RedirectStandardOutput = $true
     $child = [Diagnostics.Process]::Start($start)
     $timer = [Diagnostics.Stopwatch]::StartNew()
     # The static welcome page doesn't repaint just because the server answered.
     # Exercise a normal resize so Rune's on_frame_drawn hook can observe live content.
     $resized = $false
     while (!$child.HasExited -and $timer.Elapsed.TotalSeconds -lt 60) {
-        $next = $child.StandardError.ReadLineAsync()
+        $next = $child.StandardOutput.ReadLineAsync()
         if (!$next.Wait(30000) -or $null -eq $next.Result) { break }
         $line = $next.Result
-        if ($line.StartsWith('launch-mark ')) { $line | Add-Content "$Out/connected.err" }
+        if ($line.StartsWith('launch-mark ')) { $line | Add-Content "$Out/connected.txt" }
         if (!$resized -and $line.StartsWith('launch-mark server.answered ')) {
             $child.Refresh()
             $window = $child.MainWindowHandle
@@ -44,6 +44,9 @@ try {
     if ($timedOut) { $child.Kill(); $child.WaitForExit() }
     "connected $($child.Id) $($child.ExitCode) timeout=$timedOut" | Add-Content "$Out/launches.txt"
     if ($timedOut -or $child.ExitCode) { throw 'Connected launch failed' }
+    if (!$resized) { throw 'No server response before resize' }
+    $marks = (Get-Content -Raw "$Out/connected.json" | ConvertFrom-Json).marks_ns
+    if (!$marks.'content.live' -or !$marks.'server.answered' -or $marks.'server.failed') { throw 'No live content after resize' }
 } finally {
     $env:RUNE_DIRS_ROOT = $original
     Remove-Item Env:OPENCODE_CONFIG_DIR -ErrorAction SilentlyContinue
