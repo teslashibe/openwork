@@ -13,7 +13,30 @@ if (Test-Path $root) { throw 'Occupied installation folder' }
 $install = Start-Process $setup -ArgumentList "--silent --dir `"$root`" --log `"$out\install.log`"" -Wait -PassThru
 if ($install.ExitCode -or (Get-ItemProperty $key).InstallLocation -ne $root) { throw 'Cannot install to the custom folder' }
 $app = Join-Path $root 'opencode-desktop.exe'
+if ($env:CHECK_REMOVAL -eq '1') {
+    foreach ($test in @(
+        @{ name = 'plan'; arguments = '--uninstall --plan' },
+        @{ name = 'quiet-plan'; arguments = '--uninstall --quiet --plan' },
+        @{ name = 'plan-log'; arguments = "--uninstall --plan --log `"$out\plan.log`"" }
+    )) {
+        $name = $test.name
+        $child = Start-Process $app -ArgumentList $test.arguments -PassThru -RedirectStandardOutput "$out/$name.txt" -RedirectStandardError "$out/$name.err"
+        if (!$child.WaitForExit(15000)) { $child.Kill(); throw "$name timed out" }
+        $child.WaitForExit()
+        "$name exit=$($child.ExitCode) receipt=$(Test-Path "$root/install.json") entry=$(Test-Path $key)" | Tee-Object -FilePath "$out/plan-results.txt" -Append
+        if (!(Test-Path "$root/install.json") -or !(Test-Path $key)) { throw 'Plan disturbed the install' }
+    }
+    $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'Launch connected René'
+    $env:OPENCODE_CONFIG_DIR = Join-Path $env:RUNE_DIRS_ROOT '.config\opencode'
+    foreach ($name in 'connected','second') {
+        $child = Start-Process $app -ArgumentList "--launch-trace `"$out\$name.json`" --launch-trace-quit 15000" -PassThru
+        if (!$child.WaitForExit(120000)) { $child.Kill(); throw "$name timed out" }
+        "$name $($child.Id) $($child.ExitCode)" | Add-Content "$out/launches.txt"
+    }
+    Remove-Item Env:RUNE_DIRS_ROOT,Env:OPENCODE_CONFIG_DIR
+}
 try {
+    if ($env:CHECK_REMOVAL -ne '1') {
     $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'OpenWork Review René'
     New-Item -ItemType Directory $env:RUNE_DIRS_ROOT | Out-Null
     & "$PSScriptRoot/launch.ps1" $app $out
@@ -41,8 +64,9 @@ try {
     node "$tools/provider.cjs" "$root/opencode-cli.exe" "$root/python/python.exe" "$root/openwork-bundled/openwork-memory/manage.py" $local.FullName
     Copy-Item "$local/provider.json" $out
     Remove-Item Env:RUNE_DIRS_ROOT
-    $plan = Start-Process $app -ArgumentList '--uninstall --plan' -RedirectStandardOutput "$out/plan.txt" -Wait -PassThru
+    $plan = Start-Process $app -ArgumentList '--uninstall --plan' -RedirectStandardOutput "$out/plan.txt" -RedirectStandardError "$out/plan.err" -Wait -PassThru
     if ($plan.ExitCode -or !(Test-Path "$root/install.json") -or !(Test-Path $key)) { throw 'Invalid uninstall plan' }
+    }
     Move-Item "$root/install.json" "$out/install.json"
     try {
         $reinstall = Start-Process $setup -ArgumentList "--silent --log `"$out\refused-reinstall.log`"" -Wait -PassThru
