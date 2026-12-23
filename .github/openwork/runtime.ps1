@@ -19,7 +19,13 @@ try {
     $tools = New-Item -ItemType Directory "$env:RUNNER_TEMP/helpers"
     Copy-Item source/packages/desktop/plugins/smore-openwork/*.js $tools
     Copy-Item "$PSScriptRoot/runtime.cjs" $tools
+    & "$root/python/python.exe" -I -B -X utf8 "$PSScriptRoot/credential.py" | Set-Content "$out/credential.json"
     node --experimental-strip-types "$tools/runtime.cjs" $root $out
+    $env:RUNE_DIRS_ROOT = Join-Path $env:RUNNER_TEMP 'updater-review'
+    $launch = Start-Process $app -ArgumentList "--live --no-local-server --scheme dark --size 1440x900 --at 6 --snap `"$out\dark.png`"" -Wait -PassThru -RedirectStandardError "$env:RUNNER_TEMP/diagnostics.log"
+    if ($launch.ExitCode) { throw 'The installed app failed to launch' }
+    $off = Select-String -Path "$env:RUNNER_TEMP/diagnostics.log" -SimpleMatch 'updater: off (Install OpenWork updates from makesmores.com/openwork/)' -Quiet
+    "Manual updates: $([bool]$off)" | Set-Content "$out/updates.txt"
     $paths = Get-Content "$out/paths.json" -Raw | ConvertFrom-Json
     foreach ($path in $paths) {
         $acl = Get-Acl -LiteralPath $path
