@@ -1,10 +1,10 @@
 # S’more OpenWork
 
-Run AI coding sessions on your Mac and pick them up on your phone
+Run AI coding sessions on your Mac or Windows PC and pick them up on your phone
 
-**[Download the latest Mac build](https://makesmores.com/openwork/)** · [Mac release notes](https://github.com/teslashibe/openwork/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
+**[Download for Mac or Windows](https://makesmores.com/openwork/)** · [Release notes](https://github.com/teslashibe/openwork/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
-OpenWork is a free, open source Mac app built on [OpenCode](https://github.com/anomalyco/opencode). In the preview, choose **No sign in** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
+OpenWork is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **No sign in** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
 
 ![OpenWork showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
 
@@ -12,9 +12,9 @@ OpenWork is a free, open source Mac app built on [OpenCode](https://github.com/a
 
 ## From a bug report to a fix
 
-Open a project and ask an assistant to reproduce a bug. While it works, start another session to review the tests. Pair the [mobile app](https://github.com/teslashibe/openwork-mobile#connect-a-computer) to answer a question from your phone. Your sessions keep running on the Mac, so leave it awake and connected.
+Open a project and ask an assistant to reproduce a bug. While it works, start another session to review the tests. Pair the [mobile app](https://github.com/teslashibe/openwork-mobile#connect-a-computer) to answer a question from your phone. Your sessions keep running on your computer, so leave it awake and connected.
 
-In the 0.0.4 preview, drag related sessions into a folder, or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>B</kbd> to switch between the sidebar and tabs.
+Drag related sessions into a folder. To switch between the sidebar and tabs, press **Shift+Command+B** on Mac or **Ctrl+Shift+B** on Windows.
 
 <p align="center">
   <img src="docs/openwork/welcome.webp" width="49%" alt="OpenWork’s winter campsite in dark mode with the No sign in button">
@@ -32,11 +32,17 @@ Edit each note, choose a folder or make it personal, then decide whether to incl
   <img src="docs/openwork/memory-controls.webp" width="49%" alt="A saved personal preference with Disable, Edit and Pause all controls">
 </p>
 
-You can [pause, edit or remove memories](OPENWORK.md#memories-on-mac) at any time. Saving an archive during setup leaves your memories alone.
+You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Saving an archive during setup leaves your memories alone.
 
 ## Install on Mac
 
 The [0.0.4-rc.9 preview DMG](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.9-macos-arm64.dmg) and [0.0.3](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) run on Apple silicon Macs with macOS 13 or later. Both use Apple Development signatures and lack notarization. Gatekeeper may block them. Check the [preview checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.9) before installing. To update, quit OpenWork and replace the app in Applications. Memory and setup tools require Python 3.
+
+## Install on Windows
+
+The [0.0.4-rc.10 preview installer](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.10-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.10) before running it.
+
+Setup installs OpenWork for your Windows account and includes Python 3. Keep your projects outside the installation folder. To update, quit OpenWork and run the new installer from the [download page](https://makesmores.com/openwork/). OpenCode and OpenWork can share provider settings and memories if they use the same OpenCode configuration directory.
 
 ## Built on OpenCode, with love ♥
 
