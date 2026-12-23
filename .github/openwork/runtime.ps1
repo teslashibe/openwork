@@ -41,18 +41,19 @@ try {
     node "$tools/provider.cjs" "$root/opencode-cli.exe" "$root/python/python.exe" "$root/openwork-bundled/openwork-memory/manage.py" $local.FullName
     Copy-Item "$local/provider.json" $out
     Remove-Item Env:RUNE_DIRS_ROOT
+    $plan = Start-Process $app -ArgumentList '--uninstall --plan' -RedirectStandardOutput "$out/plan.txt" -Wait -PassThru
+    if ($plan.ExitCode -or !(Test-Path "$root/install.json") -or !(Test-Path $key)) { throw 'Invalid uninstall plan' }
     Move-Item "$root/install.json" "$out/install.json"
     try {
         $reinstall = Start-Process $setup -ArgumentList "--silent --log `"$out\refused-reinstall.log`"" -Wait -PassThru
         $remove = Start-Process $app -ArgumentList "--uninstall --quiet --log `"$out\refused-uninstall.log`"" -Wait -PassThru
         "Reinstall: $($reinstall.ExitCode)", "Removal: $($remove.ExitCode)", "Registration: $(Test-Path $key)", "Application: $(Test-Path $app)" | Set-Content "$out/without-receipt.txt"
+        if ($reinstall.ExitCode -ne 1 -or $remove.ExitCode -ne 1) { throw 'Missing receipt was not refused' }
     } finally { Copy-Item "$out/install.json" "$root/install.json" }
 } finally {
     Remove-Item Env:RUNE_DIRS_ROOT -ErrorAction SilentlyContinue
     $uninstall = Start-Process $app -ArgumentList "--uninstall --quiet --log `"$out\uninstall.log`"" -Wait -PassThru -RedirectStandardError "$out/uninstall.err"
     "Exit: $($uninstall.ExitCode)", "Registration: $(Test-Path $key)", "Folder: $(Test-Path $root)" | Set-Content "$out/cleanup.txt"
-    if ($uninstall.ExitCode -eq 2 -and (Test-Path "$root/install.json")) {
-        $plain = Start-Process $app -ArgumentList '--uninstall --quiet' -Wait -PassThru -RedirectStandardError "$out/plain.err"
-        "Exit: $($plain.ExitCode)", "Registration: $(Test-Path $key)", "Folder: $(Test-Path $root)" | Set-Content "$out/plain.txt"
-    }
+    if ($uninstall.ExitCode -or (Test-Path $key) -or (Test-Path $root)) { throw 'Incomplete custom uninstall' }
 }
+& "$PSScriptRoot/dialog.ps1" $setup $root $key $out
