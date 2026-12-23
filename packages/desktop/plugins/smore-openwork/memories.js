@@ -163,7 +163,7 @@ function create(ctx, changed) {
                         if (state === s && folder) show({ ...s, folder, share: false });
                     }) : null,
                 ]),
-                s.personal ? caption("Available in every project on this Mac") : caption(s.folder || "Choose the exact folder for this project"),
+                s.personal ? caption("Available in every project on this computer") : caption(s.folder || "Choose the exact folder for this project"),
                 check("enabled", "Use in model requests", s.enabled, (enabled) => show({ ...s, enabled })),
                 caption("The local OpenCode server sends enabled text to the chosen model, including for connected clients"),
                 check("share", "Also share with connected MCP tools", s.share, (share) => show({ ...s, share })),
@@ -179,7 +179,7 @@ function create(ctx, changed) {
         const data = s.data;
         const notes = data.notes.slice(s.page * 8, s.page * 8 + 8);
         return [
-            caption("Memories stay on this Mac until you enable recall. OpenWork never saves chats as memories automatically"),
+            caption("Memories stay on this computer until you enable recall. OpenWork never saves chats as memories automatically"),
             s.message ? caption(s.message) : null,
             error,
             row([

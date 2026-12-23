@@ -20,6 +20,28 @@ pub fn init_resolver() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_program(program: &str) -> Option<opencode_plugin_runtime::process::Resolved> {
+    #[cfg(windows)]
+    if matches!(program, "openwork-memory" | "openwork-python") {
+        let root = std::env::current_exe().expect("installed executable").parent().expect("application directory").to_owned();
+        let mut args = vec!["-X".into(), "utf8".into(), "-B".into()];
+        if program == "openwork-memory" {
+            args.push("-I".into());
+            args.push(root.join("openwork-bundled/openwork-memory/manage.py").to_string_lossy().into_owned());
+        }
+        return Some(opencode_plugin_runtime::process::Resolved {
+            program: root.join("python/python.exe").to_string_lossy().into_owned(),
+            prefix_args: args,
+            base_env: None,
+        });
+    }
+    #[cfg(not(windows))]
+    if program == "openwork-python" {
+        return Some(opencode_plugin_runtime::process::Resolved {
+            program: "python3".into(),
+            prefix_args: Vec::new(),
+            base_env: crate::servers::sidecar::login_env().map(|env| env.into_iter().collect()),
+        });
+    }
     // Resolve the helper beside this executable, including when the app was moved.
     // Never search PATH for the helper or take its location from a project.
     #[cfg(target_os = "macos")]

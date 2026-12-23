@@ -23,7 +23,7 @@ pub const LOCAL_ID: &str = "com.makesmores.openwork.local";
 pub(crate) const FAMILY: &str = "com.makesmores.openwork";
 /// Pre-consolidation Windows Rune dev uninstall/registration ID, retained for migration.
 #[cfg(feature = "runtime")]
-pub(crate) const LEGACY_RUNE_ID: &str = "com.makesmores.openwork";
+pub(crate) const LEGACY_RUNE_ID: &str = "com.makesmores.openwork.legacy";
 
 /// The release channel `channel` names when it is an app of its own beside dev's: `stable` or
 /// `beta` (`electron-builder.config.ts`).
@@ -189,25 +189,14 @@ impl Product {
         let protected_data_dirs = Vec::new();
         let mut spec = ProductSpec::new(&self.name, &self.id, EXE, &self.version)
             .with_folder(&self.folder)
-            .with_family(
-                STABLE_ID,
-                vec![
-                    LEGACY_RUNE_ID.to_owned(),
-                    "anomaly.opencode-rune.beta".to_owned(),
-                    "anomaly.opencode-rune.stable".to_owned(),
-                ],
-            )
+            .with_family(STABLE_ID, vec![LEGACY_RUNE_ID.to_owned()])
             .with_scheme(&self.scheme)
             .with_companion_dll(DLL)
-            .with_app_artifact("opencode", "desktop")
+            .with_app_artifact("openwork", "desktop")
             .with_channels(build_channel, feed_channel)
             .with_publisher(PUBLISHER)
             .with_homepage(HOMEPAGE)
             .with_accepted_artifacts(vec!["desktop-rune".to_owned(), "desktop".to_owned()])
-            .with_allowed_existing_exes(vec![
-                "OpenCode.exe".to_owned(),
-                "OpenCode Dev.exe".to_owned(),
-            ])
             .with_protected_data_dirs(protected_data_dirs);
         if self.id == LOCAL_ID {
             spec = spec.with_shortcut_basename(format!("{} (Local)", self.name));

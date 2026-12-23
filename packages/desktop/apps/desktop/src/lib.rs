@@ -432,9 +432,7 @@ pub(crate) fn rune_app(spec: AppSpec<App>) -> rune::App<App> {
     let app = rune::App::new(spec)
         .color_scheme(appearance::launch_color_scheme())
         .cpu_first(appearance::launch_cpu_first());
-    // Office pages draw their Vello scenes into effect slots, and the new-session Easter egg its
-    // pins and lodger; a window without one draws as Rune's default frame does.
-    let app = app.compositor(compositor::AppCompositor::default());
+    let app = compositor::install(app);
     let app = app
         .gpu_backend(rune::GpuBackend::Metal)
         .ambient_fps(AMBIENT_FPS)
@@ -563,12 +561,14 @@ pub fn run_native() {
         #[allow(unsafe_code)]
         unsafe { std::env::set_var("RUNE_DIRS_ROOT", root) };
     }
+    // Reading trace flags invokes Rune's tooling parser, where --plan takes a file.
+    // The Windows uninstaller owns a different --plan: print the removal list and exit.
+    #[cfg(windows)]
+    install::run_if_asked();
     launch::trace::begin();
     telemetry::launched();
     init_features();
-    #[cfg(windows)]
-    install::run_if_asked();
-    launch::print_version_if_asked();
+    launch::handle_cli_query();
     #[cfg(target_os = "macos")]
     rune::handoff::stage_warm_macos_if_asked(Some(&format!(
         "opencode-rune {} ({})",

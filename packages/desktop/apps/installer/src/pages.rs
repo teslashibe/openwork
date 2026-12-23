@@ -99,14 +99,11 @@ struct Wizard<'a> {
 }
 
 impl Wizard<'_> {
-    fn go(&mut self, hwnd: HWND, stage: Stage) {
+    fn prepare(&mut self, stage: Stage, data: isize) -> Option<LPARAM> {
         self.stage = stage;
-        let me = self as *mut Wizard as isize;
-        let Some((_, page)) = self.pages.iter_mut().find(|(s, _)| *s == stage) else { return };
-        page.config.lpCallbackData = me;
-        // SAFETY: the page's config, and everything it points at, lives in `self.pages` for the
-        // rest of the dialog.
-        unsafe { SendMessageW(hwnd, TDM_NAVIGATE_PAGE as u32, 0, &page.config as *const TASKDIALOGCONFIG as LPARAM) };
+        let (_, page) = self.pages.iter_mut().find(|(s, _)| *s == stage)?;
+        page.config.lpCallbackData = data;
+        Some(std::ptr::from_ref(&page.config) as LPARAM)
     }
 
     /// Installs on a thread of its own; the page's timer picks up the result.
@@ -118,6 +115,10 @@ impl Wizard<'_> {
             let done = install::install(&p, &location, desktop, false, &|line| args.log(line));
             if let Err(e) = &done {
                 args.log(&format!("couldn't install: {e}"));
+            } else {
+                // Finish can close setup immediately. As in silent mode, finish the
+                // executable check and spawn the cache process before allowing exit.
+                install::first_start(location.root(), &args.log).join().ok();
             }
             *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
         });
@@ -137,6 +138,8 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wparam: WPARAM, _: LPAR
     }
     // SAFETY: `data` is the `Wizard` `run` passed, alive while its modal dialog runs.
     let w = unsafe { &mut *(data as *mut Wizard) };
+    let mut navigate = None;
+    let mut reply = S_OK;
     match msg as i32 {
         TDN_CREATED => w.args.log(&format!("window created {} µs after the process started", since_start_us())),
         TDN_VERIFICATION_CLICKED => match w.stage {
@@ -147,44 +150,48 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wparam: WPARAM, _: LPAR
         TDN_BUTTON_CLICKED => match (w.stage, wparam as i32) {
             (Stage::Welcome, INSTALL) => {
                 let next = if w.location.running() { Stage::Running } else { Stage::Installing };
-                w.go(hwnd, next);
-                return S_FALSE;
+                navigate = w.prepare(next, data);
+                reply = S_FALSE;
             }
             (Stage::Running, CLOSE_AND_INSTALL) => {
-                w.go(hwnd, Stage::Installing);
-                return S_FALSE;
+                navigate = w.prepare(Stage::Installing, data);
+                reply = S_FALSE;
             }
             // Nothing stops an install halfway.
             (Stage::Installing, _) => return S_FALSE,
             _ => {}
         },
         TDN_NAVIGATED if w.stage == Stage::Installing => {
+            w.start();
             // SAFETY: messages to the dialog that sent this notification.
             unsafe {
                 SendMessageW(hwnd, TDM_SET_PROGRESS_BAR_MARQUEE as u32, 1, 0);
                 SendMessageW(hwnd, TDM_ENABLE_BUTTON as u32, IDCANCEL as WPARAM, 0);
             }
-            w.start();
         }
+        TDN_NAVIGATED if w.stage == Stage::Done => w.args.log("Finish page ready"),
         TDN_TIMER if w.stage == Stage::Installing => {
             let done = w.result.lock().unwrap_or_else(|e| e.into_inner()).take();
             match done {
                 Some(Ok(())) => {
                     w.launch = true;
-                    // Windows' check of the new exe, while the person reads the last page.
-                    install::first_start(w.location.root(), &w.args.log);
-                    w.go(hwnd, Stage::Done);
+                    navigate = w.prepare(Stage::Done, data);
                 }
                 Some(Err(e)) => {
                     w.failed(&e);
-                    w.go(hwnd, Stage::Failed);
+                    navigate = w.prepare(Stage::Failed, data);
                 }
                 None => {}
             }
         }
         _ => {}
     }
-    S_OK
+    if let Some(config) = navigate {
+        // SAFETY: navigation calls this callback synchronously. The mutable
+        // borrow of the wizard has ended, and its pages live until the dialog closes.
+        unsafe { SendMessageW(hwnd, TDM_NAVIGATE_PAGE as u32, 0, config) };
+    }
+    reply
 }
 
 /// Runs the pages; the exit code is 0 once installed, 1 when it failed, 2 when cancelled.

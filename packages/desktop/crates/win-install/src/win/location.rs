@@ -40,15 +40,13 @@ impl InstallLocation {
         let default = default_root(p);
         let pspec = p.to_spec();
         let Some(spec) = electron::ChannelSpec::for_id(p.id()) else {
-            let registered = updated
-                .then(|| installed_root(p))
-                .flatten()
+            let registered = installed_root(p)
                 .filter(|root| root.is_absolute() && root.join(EXE).is_file());
             let target = if updated {
                 dir.or(registered.as_deref())
                     .or_else(|| default.as_deref().filter(|root| root.join(EXE).is_file()))
             } else {
-                dir.or(default.as_deref())
+                dir.or(registered.as_deref()).or(default.as_deref())
             };
             let Some(target) = target else {
                 return if updated {
@@ -60,10 +58,7 @@ impl InstallLocation {
             let resolved = ru::checked_path_for(&pspec, target)?;
             let mode = InstallMode::SideBySide;
             validate_location(p, &pspec, &resolved, &mode)?;
-            return Ok(Some(Self {
-                root: target.to_owned(),
-                mode,
-            }));
+            return Ok(Some(Self { root: resolved, mode }));
         };
         let registered =
             installed_root(p).filter(|root| root.is_absolute() && root.join(EXE).is_file());
@@ -121,10 +116,6 @@ impl InstallLocation {
 
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    pub fn atomic_receipt(&self) -> bool {
-        !matches!(self.mode, InstallMode::SideBySide)
     }
 
     fn old_exe(&self) -> Option<PathBuf> {
@@ -201,7 +192,18 @@ fn validate_location(
         ));
     }
     match mode {
-        InstallMode::SideBySide => Ok(()),
+        InstallMode::SideBySide => {
+            // Recheck under the setup lock too. OpenCode uses the same exe name,
+            // so a nonempty destination must also have our registration and receipt.
+            ru::InstallLocation::resolve(pspec, Some(root))?;
+            if root.join(EXE).is_file()
+                && (!installed_root(p).is_some_and(|dir| same_path(&dir, root))
+                    || !ru::has_receipt(pspec, root))
+            {
+                return Err("Choose an empty folder or your registered OpenWork installation".into());
+            }
+            Ok(())
+        }
         InstallMode::Official { spec }
         | InstallMode::ReplaceElectron { spec, .. }
         | InstallMode::AdoptLegacyRune { spec } => check_channel_contents(*spec, root),

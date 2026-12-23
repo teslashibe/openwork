@@ -8,6 +8,19 @@ use rune::compose::Frame;
 
 use crate::App;
 
+pub(crate) fn install(app: rune::App<App>) -> rune::App<App> {
+    // The Office and Easter egg compositor forces DX12 even for --renderer cpu
+    // captures. WARP faults on software-only Windows hosts. Use Rune's CPU
+    // painter for screenshots unless the user specifically requests the GPU.
+    #[cfg(windows)]
+    if crate::headless()
+        && crate::appearance::renderer::effective_launch_renderer() != crate::settings::Renderer::Gpu
+    {
+        return app.cpu_first(rune::CpuFirst::Only);
+    }
+    app.compositor(AppCompositor::default())
+}
+
 #[cfg(feature = "office")]
 type OfficeMarkStamp = (u32, (u64, [u32; 2]));
 

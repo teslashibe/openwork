@@ -32,7 +32,6 @@ const SHARED_LABEL = "OpenWork model access";
 const SECURITY_TOOL = "/usr/bin/security";
 // A scratch run (`RUNE_DIRS_ROOT`) never touches the login keychain.
 const SECURITY_SHELL = 'if [ -n "$RUNE_DIRS_ROOT" ]; then exit 0; fi; exec /usr/bin/security -i';
-const USER_AGENT = "SmoreOpenWork (Macintosh)";
 const DEVICE_NAME_MAX = 64;
 const TIMEOUT_S = 20;
 
@@ -63,6 +62,8 @@ function sharedName(name) {
 }
 
 function create(services, originArg) {
+    const windows = services.App && services.App.Platform === "windows";
+    const USER_AGENT = windows ? "SmoreOpenWork (Windows)" : "SmoreOpenWork (Macintosh)";
     const Http = services.Http;
     const Process = services.Process;
     const origin = resolveOrigin(originArg);
@@ -79,7 +80,9 @@ function create(services, originArg) {
     let deviceName = "";
     if (Process && typeof Process.RunAsync === "function") {
         Promise.resolve()
-            .then(() => Process.RunAsync({ program: "/usr/sbin/scutil", args: ["--get", "ComputerName"], timeout: 5 }))
+            .then(() => Process.RunAsync(windows
+                ? { program: "openwork-python", args: ["-I", "-c", "import platform; print(platform.node())"], timeout: 5 }
+                : { program: "/usr/sbin/scutil", args: ["--get", "ComputerName"], timeout: 5 }))
             .then((out) => {
                 const name = out && out.ok && typeof out.stdout === "string" ? out.stdout.trim() : "";
                 deviceName = Array.from(name).slice(0, DEVICE_NAME_MAX).join("");
@@ -329,10 +332,8 @@ function create(services, originArg) {
         }
     }
 
-    // Puts the device token where the model runtime can read it: a keychain item under
-    // `name`, written by `/usr/bin/security`. The token goes to `security` on its standard
-    // input, so it is never on a command line, in a file or in a log. Answers whether the item
-    // is there. macOS only: other systems have no `security`, and the answer is false.
+    // The model runtime gets a separate copy of the device token, in Windows
+    // Credential Manager via Secrets or in the macOS Keychain via security's stdin.
     //
     // An item that is already right is left alone, and one with another value is deleted and
     // made again: macOS asks the person before it changes an item in place.
@@ -343,6 +344,7 @@ function create(services, originArg) {
         if (!account || !/^smd_[A-Za-z0-9_-]{16,256}$/.test(token)) {
             return false;
         }
+        if (windows) return Boolean(Secrets && Secrets.Available() && await Secrets.SetAsync(`gateway.${account}`, token));
         const item = `-s ${sharedService} -a ${account}`;
         const found = await security(`find-generic-password ${item} -w\n`);
         if (found.ok && found.text === token) {
@@ -363,6 +365,7 @@ function create(services, originArg) {
         if (!account) {
             return false;
         }
+        if (windows) return Boolean(Secrets && Secrets.Available() && await Secrets.DeleteAsync(`gateway.${account}`));
         const removed = await security(`delete-generic-password -s ${sharedService} -a ${account}\n`);
         return removed.ok;
     }
@@ -371,6 +374,7 @@ function create(services, originArg) {
     // the keychain item and has no secret in it.
     function sharedCommand(name) {
         const account = sharedName(name);
+        if (windows && account) return ["opencode-desktop.exe", "--openwork-model-identity", account];
         return account ? [SECURITY_TOOL, "find-generic-password", "-s", sharedService, "-a", account, "-w"] : null;
     }
 

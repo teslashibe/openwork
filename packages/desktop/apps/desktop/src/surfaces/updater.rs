@@ -585,8 +585,10 @@ pub mod apply {
             // itself while it waits for the old version to exit is in memory when it starts the new one.
             if std::env::args().nth(1).as_deref() == Some("--apply-update") {
                 rune::handoff::warm_image_pages();
+                // Other arguments fall through to the desktop's own installer. Rune's
+                // generic uninstaller rejects --log/--plan before our receipt check.
+                opencode_feature_updater::apply::run_if_asked_with(crate::dirs::data, crate::launch::product);
             }
-            opencode_feature_updater::apply::run_if_asked_with(crate::dirs::data, crate::launch::product);
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {

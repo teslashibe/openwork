@@ -217,9 +217,8 @@ pub fn install(p: &Product, location: &InstallLocation, desktop_shortcut: bool, 
         }
         return Err(format!("{} is still running. Close it and try again.", p.name()));
     }
-    let replaces_electron = location.atomic_receipt();
     let (preloaded, unpacked_app) = match prepared {
-        Prepared::Preloaded(stage) => (swap(root, Source::Preloaded(stage), replaces_electron, log)?, None),
+        Prepared::Preloaded(stage) => (swap(root, Source::Preloaded(stage), log)?, None),
         Prepared::Unpacked(app) => (false, Some(app)),
         Prepared::Fallback => (false, None),
     };
@@ -228,7 +227,7 @@ pub fn install(p: &Product, location: &InstallLocation, desktop_shortcut: bool, 
     } else {
         let result = unpacked_app
             .unwrap_or_else(|| unpack(&staging))
-            .and_then(|app| swap(root, Source::Unpacked(&app), replaces_electron, log));
+            .and_then(|app| swap(root, Source::Unpacked(&app), log));
         win_install::remove_dir(&staging);
         result?;
     }
@@ -237,10 +236,6 @@ pub fn install(p: &Product, location: &InstallLocation, desktop_shortcut: bool, 
     }
     // Conservatively sweep superseded updater stages beside `root` now that `p.version()` is installed.
     sweep_superseded_updater_bundles(root, p.version());
-    // Other channels retain their best-effort receipt; the updater repairs it from registration.
-    if !replaces_electron && let Err(e) = win_install::write_receipt(root) {
-        log(&e);
-    }
     let unpacked = started.elapsed();
     let changed = std::thread::scope(|scope| {
         let writing = (!preloaded).then(|| scope.spawn(|| flush(root)));
@@ -319,7 +314,7 @@ fn entry_is_dir(entry: &std::fs::DirEntry) -> bool {
 /// first run of a build `tar` had just unpacked waited 775 to 1,481 ms for that (the 146 MiB
 /// library, n = 8, a folder Windows Defender doesn't scan), against 26 to 29 ms once the files
 /// were flushed, and it is per file, not per MiB. Left alone it takes Windows 20 to 60 s.
-/// The setup's own first start (`first_start`) begins when the last page shows, so a Launch
+/// The setup's own first start (`first_start`) begins before the last page shows, so a Launch
 /// within a second of that page waited with it: 1,030 to 1,454 ms, against 15 to 80 ms after
 /// a flush. The flush takes 1 to 2 s of the Installing page instead.
 fn flush(root: &Path) -> Result<(usize, Duration), String> {
@@ -354,7 +349,7 @@ enum Source<'a> {
 
 /// Put the bundle in place on the same volume. `false` means a cache donor couldn't move;
 /// the old install has been restored and it is safe to retry from the embedded archive.
-fn swap(root: &Path, mut source: Source<'_>, replaces_electron: bool, log: &dyn Fn(&str)) -> Result<bool, String> {
+fn swap(root: &Path, mut source: Source<'_>, log: &dyn Fn(&str)) -> Result<bool, String> {
     // Keep the installed version available during the final inspection. Only the two renames
     // need the install path to change; the source files stay pinned until the second rename.
     if let Source::Preloaded(stage) = &source && let Err(e) = stage.check_pins() {
@@ -419,9 +414,9 @@ fn swap(root: &Path, mut source: Source<'_>, replaces_electron: bool, log: &dyn 
         }
         Err(e) => return Err(format!("couldn't move the installed version aside: {e}")),
     };
-    // Keep Electron's files (including its registered uninstaller) until the new install
-    // has a receipt. A failed receipt can then be retried from the same NSIS invocation.
-    if replaces_electron && let Err(e) = win_install::write_receipt(root) {
+    // Both reinstall and uninstall require the receipt. Keep the previous copy
+    // until the new one has a receipt, so a write failure can roll back.
+    if let Err(e) = win_install::write_receipt(root) {
         if in_place {
             let discard = beside(root, &format!("revert-{}", std::process::id()));
             let created_discard_here = matches!(
@@ -588,7 +583,7 @@ fn beside(root: &Path, what: &str) -> PathBuf {
 /// `CreateProcess`, before that process exists; opening, reading or mapping the file does not
 /// get the answer early. For this exe, unpacked as here into a folder Defender scans, that is
 /// 372,854 to 704,455 µs of the person's first start (the signed build of 23 Nov, n = 3; an
-/// unsigned one 900,000 µs). Windows keeps the answer for the file, so paid here, while the last
+/// unsigned one 900,000 µs). Windows keeps the answer for the file, so paid here, before the last
 /// page shows, their own first start (its Launch box, or the Start menu later) has its process
 /// after 2,000 to 3,500 µs (the updater's measure of the same call).
 pub fn first_start(root: &Path, log: &Option<PathBuf>) -> std::thread::JoinHandle<()> {

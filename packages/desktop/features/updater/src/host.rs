@@ -207,6 +207,7 @@ fn decide_now(rooted: bool, harness_writes: bool) -> Decision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HostGate {
     Policy(Decision),
+    Manual,
     PackageManaged,
     EnvDisabled,
 }
@@ -219,6 +220,7 @@ impl HostGate {
     const fn as_str(self) -> &'static str {
         match self {
             Self::Policy(decision) => decision_str(decision),
+            Self::Manual => "manual",
             Self::PackageManaged => "package_managed",
             Self::EnvDisabled => "env_disabled",
         }
@@ -226,6 +228,9 @@ impl HostGate {
 }
 
 fn eval_host_gate(decision: Decision) -> HostGate {
+    if cfg!(windows) && option_env!("OPENCODE_RUNE_BUNDLE_ID") == Some("com.makesmores.openwork") {
+        return HostGate::Manual;
+    }
     if !decision.allowed() || decision == Decision::OptedIn {
         return HostGate::Policy(decision);
     }
@@ -329,6 +334,7 @@ fn log_suppressed_once(gate: HostGate) {
             "scratch root (RUNE_DIRS_ROOT); set OPENCODE_RUNE_ALLOW_HARNESS_UPDATES=1 or debug OPENCODE_RUNE_UPDATE_FEED to opt in"
         }
         HostGate::PackageManaged => "package-managed install (Nix)",
+        HostGate::Manual => "Install OpenWork updates from makesmores.com/openwork/",
         HostGate::EnvDisabled => "disabled via OPENCODE_DISABLE_AUTOUPDATE",
         HostGate::Policy(_) => return,
     };
