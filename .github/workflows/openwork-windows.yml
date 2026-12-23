@@ -1,0 +1,54 @@
+name: OpenWork Windows runtime review
+on:
+  push:
+    branches: [windows-review]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'teslashibe/openwork'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      BUILD_RUN: '51440719851'
+      SOURCE_SHA: b2a48bad7d24dedf110a5d53dc4c2db6403ce73a
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/openwork
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          ref: ${{ env.SOURCE_SHA }}
+          path: source
+          sparse-checkout: packages/desktop/plugins/smore-openwork
+      - name: Retrieve the installer from the original build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $route = "repos/teslashibe/openwork/actions"
+          $run = gh api "$route/runs/$env:BUILD_RUN" | ConvertFrom-Json
+          if ($run.head_sha -ne $env:SOURCE_SHA -or $run.head_repository.full_name -ne 'teslashibe/openwork' -or $run.path -ne '.github/workflows/openwork-windows.yml') { throw 'Unexpected build source' }
+          $items = gh api "$route/runs/$env:BUILD_RUN/artifacts" | ConvertFrom-Json
+          $build = @($items.artifacts | Where-Object name -eq 'openwork-windows-x64')
+          if ($build.Count -ne 1 -or $build[0].workflow_run.head_sha -ne $env:SOURCE_SHA) { throw 'Expected a single matching setup archive' }
+          gh api "$route/artifacts/$($build[0].id)/zip" > "$env:RUNNER_TEMP/setup.zip"
+          if ("sha256:$((Get-FileHash "$env:RUNNER_TEMP/setup.zip").Hash)" -ne $build[0].digest) { throw 'Archive digest mismatch' }
+          Expand-Archive "$env:RUNNER_TEMP/setup.zip" "$env:RUNNER_TEMP/publish"
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/runtime" | Out-Null
+          $build[0] | Select-Object id,name,digest,size_in_bytes,workflow_run | ConvertTo-Json -Depth 3 | Set-Content "$env:RUNNER_TEMP/runtime/build.json"
+      - name: Capture the installed helpers in a disposable Windows profile
+        shell: pwsh
+        run: .github/openwork/runtime.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-runtime-record
+          path: ${{ runner.temp }}/runtime/
+          retention-days: 14
+          if-no-files-found: error
