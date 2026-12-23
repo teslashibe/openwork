@@ -58,10 +58,7 @@ impl InstallLocation {
             let resolved = ru::checked_path_for(&pspec, target)?;
             let mode = InstallMode::SideBySide;
             validate_location(p, &pspec, &resolved, &mode)?;
-            return Ok(Some(Self {
-                root: target.to_owned(),
-                mode,
-            }));
+            return Ok(Some(Self { root: resolved, mode }));
         };
         let registered =
             installed_root(p).filter(|root| root.is_absolute() && root.join(EXE).is_file());
@@ -119,10 +116,6 @@ impl InstallLocation {
 
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    pub fn atomic_receipt(&self) -> bool {
-        !matches!(self.mode, InstallMode::SideBySide)
     }
 
     fn old_exe(&self) -> Option<PathBuf> {

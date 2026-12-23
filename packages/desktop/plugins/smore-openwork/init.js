@@ -74,6 +74,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Tabs = ctx.GetService("Tabs");
     const Toast = ctx.GetService("Toast");
     const App = ctx.GetService("App");
+    const fileManager = App.Platform === "windows" ? "File Explorer" : "Finder";
 
     // The moving camp scene (camp_scene.js): `campScene(view, { placement })` is the node, and its status goes in a Memo version.
     const campScene = createCampScene(ctx);
@@ -1558,9 +1559,9 @@ module.exports = plugin.defineWindow((ctx) => {
                         .filter(Boolean);
                     bodyNodes = forcedScreen ? [parts.listCard("copied-tools-list", copiedRows)] : [
                         ui.text(uiState.archive.dest
-                            ? "Review the files in Finder. The archive includes up to 200 transcripts per tool and an index of up to 500 OpenCode sessions"
+                            ? `Review the files in ${fileManager}. The archive can include up to 200 transcripts per tool and an index of up to 500 OpenCode sessions`
                             : "Couldn’t finish the archive. Check your file permissions and available space", { size: 14, wrap: true }),
-                        uiState.archive.dest ? ui.button({ text: "Show in Finder", variant: "outline",
+                        uiState.archive.dest ? ui.button({ text: `Show in ${fileManager}`, variant: "outline",
                             onPress: view.Handler(() => System.Reveal(uiState.archive.dest)) }) : null,
                     ];
                     footerLeft = [ui.button({ text: "Back", variant: "ghost", onPress: view.Handler(() => {
@@ -2463,7 +2464,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // 8. Commands & slash commands (`/setup` and `/squad`).
     ctx.AddCommand({
         id: "show-archive",
-        title: "S’more OpenWork: Show last archive in Finder",
+        title: `S’more OpenWork: Show last archive in ${fileManager}`,
         section: "general",
         run() {
             const dest = readOnboarding().archive;

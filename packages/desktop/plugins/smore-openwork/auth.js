@@ -332,10 +332,8 @@ function create(services, originArg) {
         }
     }
 
-    // Puts the device token where the model runtime can read it: a keychain item under
-    // `name`, written by `/usr/bin/security`. The token goes to `security` on its standard
-    // input, so it is never on a command line, in a file or in a log. Answers whether the item
-    // is there. macOS only: other systems have no `security`, and the answer is false.
+    // The model runtime gets a separate copy of the device token, in Windows
+    // Credential Manager via Secrets or in the macOS Keychain via security's stdin.
     //
     // An item that is already right is left alone, and one with another value is deleted and
     // made again: macOS asks the person before it changes an item in place.
