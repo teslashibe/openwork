@@ -568,21 +568,7 @@ pub fn run_native() {
     init_features();
     #[cfg(windows)]
     install::run_if_asked();
-    #[cfg(windows)]
-    if std::env::args().nth(1).as_deref() == Some("--openwork-model-identity") {
-        use std::io::{IsTerminal, Write};
-        let mut out = std::io::stdout().lock();
-        let account = std::env::args().nth(2).unwrap_or_default();
-        if !out.is_terminal() && std::env::var_os("RUNE_DIRS_ROOT").is_none()
-            && account.starts_with("device-") && account.len() <= 64
-            && let Some(token) = opencode_plugin_runtime::secrets::get("smore-openwork", &format!("gateway.{account}"))
-            && writeln!(out, "{}", token.as_str()).and_then(|_| out.flush()).is_ok()
-        {
-            std::process::exit(0);
-        }
-        std::process::exit(1);
-    }
-    launch::print_version_if_asked();
+    launch::handle_cli_query();
     #[cfg(target_os = "macos")]
     rune::handoff::stage_warm_macos_if_asked(Some(&format!(
         "opencode-rune {} ({})",

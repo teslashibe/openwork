@@ -14,8 +14,10 @@ New-Item -ItemType Directory -Path $out | Out-Null
 Download "https://github.com/anomalyco/opencode/releases/download/v$env:OPENCODE_CLI_VERSION/opencode-windows-x64-baseline.zip" "$out/cli.zip" '54bb4740b05b2be103e7dfaea15add8069a36eeffd4c3fbb940a69c2f1a0fa15'
 Download 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip' "$out/python.zip" '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'
 Expand-Archive "$out/cli.zip" "$out/cli"
+$cli = @(Get-ChildItem "$out/cli" -Recurse -File -Filter 'opencode.exe')
+if ($cli.Count -ne 1) { throw 'Missing or ambiguous OpenCode CLI' }
 & ./apps/installer/scripts/package.ps1 -Out $out -Arch x64 -Profile release-thin -NoPgo -StageOnly
-$env:OPENCODE_RUNE_CLI_BIN = "$out/cli/opencode.exe"
+$env:OPENCODE_RUNE_CLI_BIN = $cli[0].FullName
 node scripts/fetch-cli.mjs --target windows-x64 --dest $stage --version $env:OPENCODE_CLI_VERSION
 Expand-Archive "$out/python.zip" "$stage/python"
 Copy-Item "$PSScriptRoot/openwork_win.py" "$stage/python"

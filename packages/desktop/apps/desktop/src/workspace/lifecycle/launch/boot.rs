@@ -56,7 +56,23 @@ pub fn warm_gpu_if_asked() {
 /// update staging, `rune::handoff::stage_warm_linux_on_version_if_asked` prints and flushes the
 /// banner and warms fontconfig and headless GPU caches under a hard 3 s `_exit(0)` watchdog.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn print_version_if_asked() {
+pub fn handle_cli_query() {
+    // The local model provider reads only its own shared item over a pipe. The
+    // account's sign-in secret is never available through this command.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--openwork-model-identity") {
+        use std::io::{IsTerminal, Write};
+        let mut out = std::io::stdout().lock();
+        let account = std::env::args().nth(2).unwrap_or_default();
+        if !out.is_terminal() && std::env::var_os("RUNE_DIRS_ROOT").is_none()
+            && account.starts_with("device-") && account.len() <= 64
+            && let Some(token) = opencode_plugin_runtime::secrets::get("smore-openwork", &format!("gateway.{account}"))
+            && writeln!(out, "{}", token.as_str()).and_then(|_| out.flush()).is_ok()
+        {
+            std::process::exit(0);
+        }
+        std::process::exit(1);
+    }
     if std::env::args().nth(1).as_deref() == Some("--version") {
         let banner = format!("opencode-rune {} ({})", crate::updater::build_version(), crate::updater::build_channel());
         #[cfg(target_os = "linux")]

@@ -22,6 +22,12 @@ try {
     Get-ChildItem $root -File -Recurse -Force | Get-FileHash | ForEach-Object {
         "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($root, $_.Path))"
     } | Set-Content "$review/installed.txt"
+    # Record the real guest flow in an empty profile before rendering the named screens.
+    $env:RUNE_DIRS_ROOT = Join-Path $env:RUNNER_TEMP 'OpenWork Guest'
+    $script = Join-Path $env:RUNNER_TEMP 'guest.json'
+    '{"events":[{"type":"tap","x":720,"y":313,"t":1.5},{"type":"tap","x":442,"y":724,"t":4.0}]}' | Set-Content $script
+    Run $exe "--live --no-local-server --scheme light --size 1440x900 --script `"$script`" --realtime --at 6 --snap `"$review\guest.png`""
+    Get-ChildItem "$env:RUNE_DIRS_ROOT/.config/opencode" -Force | Select-Object Name,Length | ConvertTo-Json | Set-Content "$review/guest-files.json"
     $env:RUNE_DIRS_ROOT = Join-Path $env:RUNNER_TEMP 'preview-profile'
     foreach ($page in 'welcome','bring','models-no-account','folder','done-no-account','settings-providers','settings-about') {
         $mode = if ($page -match '^(done|settings)') { '' } else { '--live --no-local-server' }
@@ -29,6 +35,7 @@ try {
     }
     Remove-Item Env:RUNE_DIRS_ROOT
     Run $setup "--silent --log `"$review\reinstall.log`""
+    & $exe --version | Out-File "$review/versions.txt" -Append
 } finally {
     Remove-Item Env:RUNE_DIRS_ROOT -ErrorAction SilentlyContinue
     Run $exe "--uninstall --quiet --log `"$review\uninstall.log`""
