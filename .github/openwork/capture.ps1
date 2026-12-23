@@ -6,8 +6,14 @@ $setup = (Get-ChildItem "$env:RUNNER_TEMP/publish/*.exe").FullName
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.makesmores.openwork'
 $upstreamKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ai.opencode.desktop'
 function Run($file, $arguments) {
-    $child = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+    $stream = Join-Path $review "launch-$([IO.Path]::GetRandomFileName()).log"
+    $child = Start-Process -FilePath $file -ArgumentList $arguments -PassThru -RedirectStandardError $stream
     if (!$child.WaitForExit(150000)) { $child.Kill(); throw "Timed out: $file" }
+    $child.WaitForExit()
+    "$($child.Id) $($child.ExitCode) $stream $arguments" | Add-Content "$review/launches.txt"
+    if ($child.ExitCode -and $env:RUNE_DIRS_ROOT -and (Test-Path $env:RUNE_DIRS_ROOT)) {
+        Get-ChildItem $env:RUNE_DIRS_ROOT -Filter last-fault.txt -Recurse -File | Copy-Item -Destination $review
+    }
     if ($child.ExitCode) { throw "$file exited with $($child.ExitCode)" }
 }
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path $key) -or (Test-Path $upstreamKey)) {
@@ -54,6 +60,8 @@ try {
     Get-ChildItem $root -File -Recurse -Force | Get-FileHash | ForEach-Object {
         "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($root, $_.Path))"
     } | Set-Content "$review/installed.txt"
+    $env:RUNE_DIRS_ROOT = Join-Path $env:RUNNER_TEMP 'window'
+    Run $exe "--no-local-server --launch-marks --launch-trace `"$review\window.json`" --launch-trace-quit 1500"
     # Record the real guest flow in an empty profile before rendering the named screens.
     $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'OpenWork Guest René'
     $script = Join-Path $env:RUNNER_TEMP 'guest.json'
@@ -113,9 +121,12 @@ const runtime = { RunAsync: async ({args}) => ({
 } finally {
     Remove-Item Env:RUNE_DIRS_ROOT -ErrorAction SilentlyContinue
     # The uninstaller removes the install directory from a second process.
-    Start-Process -FilePath $exe -ArgumentList "--uninstall --quiet --log `"$review\uninstall.log`"" -Wait
+    $cleanup = Start-Process -FilePath $exe -ArgumentList "--uninstall --quiet --log `"$review\uninstall.log`"" -Wait -PassThru -RedirectStandardError "$review/uninstall.err"
     "Registration present: $(Test-Path $key)" | Set-Content "$review/after.txt"
     "Executable present: $(Test-Path $exe)" | Add-Content "$review/after.txt"
     "Scheme present: $(Test-Path 'HKCU:\Software\Classes\openwork')" | Add-Content "$review/after.txt"
     Record-OpenCode 'after'
+    if ($cleanup.ExitCode -or (Test-Path $key) -or (Test-Path $root) -or (Test-Path 'HKCU:\Software\Classes\openwork')) {
+        throw "Incomplete uninstall (exit $($cleanup.ExitCode))"
+    }
 }

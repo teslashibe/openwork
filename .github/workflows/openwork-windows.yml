@@ -29,7 +29,8 @@ jobs:
             packages/desktop
             bundled
             .github/openwork
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: cargo-cache
         with:
           path: |
             ~/.cargo/registry
@@ -49,6 +50,14 @@ jobs:
         working-directory: packages/desktop
         shell: pwsh
         run: ../../.github/openwork/windows.ps1
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/desktop/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: openwork-windows-x64
