@@ -42,7 +42,13 @@ const CLOSE_GRACE: Duration = Duration::from_secs(10);
 pub fn run_if_asked() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
-        Some("--uninstall") => uninstall(&Args::parse(&args[1..])),
+        Some("--uninstall") => {
+            let options = Args::parse(&args[1..]);
+            // A rooted profile reads its app ID from extra_args. Keep the uninstaller's
+            // flags out of the story renderer even in that profile.
+            rune::tooling::set_extra_args(args);
+            uninstall(&options)
+        }
         Some("--uninstall-cleanup") => cleanup(&Args::parse(&args[1..])),
         _ => return,
     };

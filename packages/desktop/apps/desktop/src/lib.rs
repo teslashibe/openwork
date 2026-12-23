@@ -561,11 +561,13 @@ pub fn run_native() {
         #[allow(unsafe_code)]
         unsafe { std::env::set_var("RUNE_DIRS_ROOT", root) };
     }
+    // Reading trace flags invokes Rune's tooling parser, where --plan takes a file.
+    // The Windows uninstaller owns a different --plan: print the removal list and exit.
+    #[cfg(windows)]
+    install::run_if_asked();
     launch::trace::begin();
     telemetry::launched();
     init_features();
-    #[cfg(windows)]
-    install::run_if_asked();
     launch::handle_cli_query();
     #[cfg(target_os = "macos")]
     rune::handoff::stage_warm_macos_if_asked(Some(&format!(
