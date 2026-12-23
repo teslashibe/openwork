@@ -18,8 +18,8 @@ function Click-OpenWorkButton($Child, $Title, $Button) {
         $Child.Refresh()
         $window = $Child.MainWindowHandle
         # TaskDialog uses DirectUI. Its buttons need not have child HWNDs.
-        # first_start writes "Windows checked" on the worker that starts before navigation.
-        $ready = $Button -ne 102 -or (Select-String -Path "$Out/dialog-install.log" -SimpleMatch "[setup pid $($Child.Id)] Windows checked " -Quiet)
+        # Wait for this process's TDN_NAVIGATED notification, independent of worker timing.
+        $ready = $Button -ne 102 -or (Select-String -Path "$Out/dialog-install.log" -SimpleMatch "[setup pid $($Child.Id)] Finish page ready" -Quiet)
         if ($window -ne 0 -and $Child.MainWindowTitle -ceq $Title -and $ready) {
             if ($Button -eq 102 -and $env:CHECK_FINISH -eq 'visible') {
                 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -61,6 +61,7 @@ if ($install.ExitCode) {
         Select-Object TimeCreated, Message | ConvertTo-Json -AsArray | Set-Content "$Out/setup-errors.json"
     throw "Setup exited $($install.ExitCode) after Install"
 }
+if (Select-String -Path "$Out/dialog-install.log" -SimpleMatch "[setup pid $($install.Id)] started " -Quiet) { throw 'Setup ignored the unchecked Launch option' }
 if ((Get-ItemProperty $Key).UninstallString -cne "`"$app`" --uninstall") { throw 'Unexpected uninstall command' }
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in $links) {

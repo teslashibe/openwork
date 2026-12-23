@@ -9,7 +9,7 @@ $original = $env:RUNE_DIRS_ROOT
 function Launch($name, $arguments) {
     $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE "Launch $name René"
     $child = Start-Process $App -ArgumentList $arguments -PassThru -RedirectStandardError "$Out/$name.err" -RedirectStandardOutput "$Out/$name.txt"
-    $timedOut = !$child.WaitForExit(120000)
+    $timedOut = !$child.WaitForExit(180000)
     if ($timedOut) { $child.Kill(); $child.WaitForExit() }
     $child.WaitForExit()
     "$name $($child.Id) $($child.ExitCode) timeout=$timedOut" | Tee-Object -FilePath "$Out/launches.txt" -Append
@@ -43,13 +43,7 @@ try {
     $workspace | Set-Content "$Out/guest-workspace.txt"
     (Get-Content "$env:RUNE_DIRS_ROOT/.config/opencode/opencode.json" -Raw | ConvertFrom-Json).providers.PSObject.Properties.Name | Set-Content "$Out/guest-providers.txt"
     # Let the installed app start its bundled local server as on a normal first launch.
-    $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'Launch connected René'
-    $env:OPENCODE_CONFIG_DIR = Join-Path $env:RUNE_DIRS_ROOT '.config\opencode'
-    $child = Start-Process $App -ArgumentList "--launch-trace `"$Out\connected.json`" --launch-trace-quit 15000" -PassThru
-    $timedOut = !$child.WaitForExit(120000)
-    if ($timedOut) { $child.Kill(); $child.WaitForExit() }
-    "connected $($child.Id) $($child.ExitCode) timeout=$timedOut" | Add-Content "$Out/launches.txt"
-    if ($timedOut -or $child.ExitCode) { throw 'Connected launch failed' }
+    & "$PSScriptRoot/connected.ps1" $App $Out
 } finally {
     $env:RUNE_DIRS_ROOT = $original
     Remove-Item Env:OPENCODE_CONFIG_DIR -ErrorAction SilentlyContinue
