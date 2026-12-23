@@ -192,7 +192,7 @@ impl Product {
             .with_family(STABLE_ID, vec![LEGACY_RUNE_ID.to_owned()])
             .with_scheme(&self.scheme)
             .with_companion_dll(DLL)
-            .with_app_artifact("opencode", "desktop")
+            .with_app_artifact("openwork", "desktop")
             .with_channels(build_channel, feed_channel)
             .with_publisher(PUBLISHER)
             .with_homepage(HOMEPAGE)

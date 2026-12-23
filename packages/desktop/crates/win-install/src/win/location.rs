@@ -56,11 +56,6 @@ impl InstallLocation {
                 };
             };
             let resolved = ru::checked_path_for(&pspec, target)?;
-            if resolved.join(EXE).exists()
-                && !registered.as_deref().is_some_and(|root| super::same_path(root, &resolved))
-            {
-                return Err("Choose an empty folder or your registered OpenWork installation".into());
-            }
             let mode = InstallMode::SideBySide;
             validate_location(p, &pspec, &resolved, &mode)?;
             return Ok(Some(Self {
@@ -204,7 +199,18 @@ fn validate_location(
         ));
     }
     match mode {
-        InstallMode::SideBySide => Ok(()),
+        InstallMode::SideBySide => {
+            // Recheck under the setup lock too. OpenCode uses the same exe name,
+            // so a nonempty destination must also have our registration and receipt.
+            ru::InstallLocation::resolve(pspec, Some(root))?;
+            if root.join(EXE).is_file()
+                && (!installed_root(p).is_some_and(|dir| same_path(&dir, root))
+                    || !ru::has_receipt(pspec, root))
+            {
+                return Err("Choose an empty folder or your registered OpenWork installation".into());
+            }
+            Ok(())
+        }
         InstallMode::Official { spec }
         | InstallMode::ReplaceElectron { spec, .. }
         | InstallMode::AdoptLegacyRune { spec } => check_channel_contents(*spec, root),

@@ -367,6 +367,9 @@ fn check_root(root: &Path) -> Result<(), String> {
     if !root.join(win_install::EXE).is_file() {
         return Err(format!("it has no {}", win_install::EXE));
     }
+    if !win_install::has_receipt(root) {
+        return Err("it has no matching OpenWork installation receipt".into());
+    }
     Ok(())
 }
 
