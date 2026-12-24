@@ -63,17 +63,11 @@ function install(ctx, env) {
         return !!session && (session.status === "waiting-permission" || session.status === "waiting-question");
     }
 
-    // The model the composer shows: the one a new session of the user's own would run on. On a screen
-    // with no composer, a free model, which runs without an account.
+    // The model a member's session runs on: one a new session of the user's own can run on.
     function composerModel() {
-        const composer = ctx.GetService("Composer");
-        const chosen = composer && typeof composer.Model === "function" ? composer.Model() : null;
-        if (chosen && chosen.providerId && chosen.modelId) {
-            return chosen.variant ? { id: chosen.modelId, providerID: chosen.providerId, variant: chosen.variant } : { id: chosen.modelId, providerID: chosen.providerId };
-        }
-        const models = ctx.GetService("Models");
-        const free = models && typeof models.List === "function" ? models.List().find((m) => m.free) : null;
-        return free ? { id: free.modelId, providerID: free.providerId } : null;
+        const model = env.usableModel();
+        if (!model) return null;
+        return model.variant ? { id: model.modelId, providerID: model.providerId, variant: model.variant } : { id: model.modelId, providerID: model.providerId };
     }
 
     function bump() {

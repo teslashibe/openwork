@@ -388,32 +388,24 @@ async function pollBrowserOAuthAsync(Server, serverId, attemptId) {
     return { done: false };
 }
 
-async function readConnectedServerProvidersAsync(Server) {
+// The ids of the server's integrations that hold a working connection, or null when the server
+// gave no answer.
+async function readConnectedIntegrationsAsync(Server) {
     if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) {
-        return {};
+        return null;
     }
     try {
         const res = await Server.RequestAsync("GET", "/api/integration");
         const list = (res && res.json && (res.json.data || res.json)) || [];
         if (!success(res) || !Array.isArray(list)) {
-            return {};
+            return null;
         }
-        const map = {};
-        for (const item of list) {
-            if (!item || !item.id) continue;
-            const conns = Array.isArray(item.connections) ? item.connections : [];
-            const active = !item.problem && !(item.experimental && item.experimental.status) && conns.some((c) => c && c.type && !c.status);
-            if (active) {
-                for (const a of ALL_ACCOUNTS) {
-                    if (a.serverId === item.id) {
-                        map[a.key] = true;
-                    }
-                }
-            }
-        }
-        return map;
+        return list
+            .filter((item) => item && item.id && !item.problem && !(item.experimental && item.experimental.status) &&
+                (Array.isArray(item.connections) ? item.connections : []).some((c) => c && c.type && !c.status))
+            .map((item) => item.id);
     } catch (_err) {
-        return {};
+        return null;
     }
 }
 
@@ -562,6 +554,6 @@ module.exports = {
     cancelBrowserOAuthAsync,
     finishBrowserOAuthAsync,
     pollBrowserOAuthAsync,
-    readConnectedServerProvidersAsync,
+    readConnectedIntegrationsAsync,
     seedOpenWorkDefaultsAsync,
 };
