@@ -40,7 +40,7 @@ The [0.0.5-rc.1 preview DMG](https://makesmores.com/downloads/openwork/Smore-Cam
 
 ## Install on Windows
 
-The [0.0.5-rc.1 preview installer](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.1-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.5-rc.1) before running it.
+The [0.0.4-rc.10 preview installer](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.10-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. The Windows build of 0.0.5 is not out yet, so this installer still carries the S’more OpenWork name. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.10) before running it.
 
 Setup installs Camp for your Windows account and includes Python 3. Keep your projects outside the installation folder. To update, quit Camp and run the new installer from the [download page](https://makesmores.com/camp/). OpenCode and Camp can share provider settings and memories if they use the same OpenCode configuration directory.
 
