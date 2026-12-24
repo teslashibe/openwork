@@ -20,7 +20,7 @@ const THEMES: &str = include_str!("../../../apps/desktop/assets/themes.json");
 
 /// Desktop's id for its base overlay theme (index 0).
 pub const DEFAULT: &str = "oc-2";
-/// S’more OpenWork's default selected theme id on fresh profiles.
+/// S’more Camp's default selected theme id on fresh profiles.
 pub const DEFAULT_PREF: &str = "smore";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

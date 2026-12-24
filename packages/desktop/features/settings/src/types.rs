@@ -289,7 +289,7 @@ pub const UI_FONTS: [Font; 4] = [
     font("Commit Mono", "CommitMono, Inter"),
 ];
 
-/// The code font row's choices, S’more OpenWork's default (IBM Plex Mono) first.
+/// The code font row's choices, S’more Camp's default (IBM Plex Mono) first.
 pub const CODE_FONTS: [Font; 4] = [
     font("IBM Plex Mono", "IBM Plex Mono, OpenMono, OpenMono Icons"),
     font("OpenMono", "OpenMono, OpenMono Icons"),

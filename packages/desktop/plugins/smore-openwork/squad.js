@@ -235,13 +235,17 @@ if payload.get("defaultModel"):
 if payload.get("crew") and payload.get("lead"):
     count = int(payload["count"])
     if count not in (2,3,4,6,8,12): raise ValueError("Unsupported team size")
-    worker = data.setdefault("agents", {}).setdefault("openwork-member", {})
-    worker.update({"mode":"subagent", "model":payload["crew"], "description":"Complete one part of a S’more OpenWork squad task"})
-    command = data.setdefault("commands", {}).setdefault("openwork-team", {})
+    # The squad's entries were named openwork-* before the app became S’more Camp. Drop those, so
+    # the old command does not stay behind pointing at settings this save no longer updates.
+    data.get("agents", {}).pop("openwork-member", None)
+    data.get("commands", {}).pop("openwork-team", None)
+    worker = data.setdefault("agents", {}).setdefault("camp-member", {})
+    worker.update({"mode":"subagent", "model":payload["crew"], "description":"Complete one part of a S’more Camp squad task"})
+    command = data.setdefault("commands", {}).setdefault("camp-team", {})
     command.update({
         "model":payload["lead"],
         "description": "Run a squad with %d team members" % count,
-        "template": "Act as the squad lead. Use the subagent tool with agent openwork-member to delegate distinct parts to %d team members in parallel. Wait for their results and verify the combined work. Report any missing results. Task: $ARGUMENTS" % count,
+        "template": "Act as the squad lead. Use the subagent tool with agent camp-member to delegate distinct parts to %d team members in parallel. Wait for their results and verify the combined work. Report any missing results. Task: $ARGUMENTS" % count,
     })
 `;
 

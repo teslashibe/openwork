@@ -337,7 +337,7 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
         }
     }
 
-    col()
+    let page = col()
         .key("connect-server")
         .role("main")
         .label(t!("server.connect.title"))
@@ -351,5 +351,12 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
         .pt(48.0)
         .pb(32.0)
         .px(24.0)
-        .child(content)
+        .child(content);
+    // This page replaces the shell, titlebar included, so it brings its own strip to move the
+    // window by. Under the page: its fields and buttons keep their presses.
+    el().key("connect-server-window")
+        .w_full()
+        .h_full()
+        .child(crate::shell::view::drag_strip("connect-server-drag", crate::shell::view::PAGE_DRAG_H))
+        .child(page)
 }

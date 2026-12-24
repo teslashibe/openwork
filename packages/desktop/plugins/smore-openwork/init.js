@@ -1,4 +1,4 @@
-// S’more OpenWork built-in desktop plugin (`packages/desktop/plugins/smore-openwork`):
+// S’more Camp built-in desktop plugin (`packages/desktop/plugins/smore-openwork`):
 // 1. S’more Field Guide theme (`ctx.AddTheme`)
 // 2. Full-window Welcome screen (`ctx.AddSlot` on `window.overlay`, `Desktop.dc.html`)
 // 3. 4-step Set-up modal (`ctx.AddDialog`, `DesktopBring` .. `DesktopFolder`)
@@ -281,7 +281,7 @@ module.exports = plugin.defineWindow((ctx) => {
         task.spawn(refreshLocal);
         task.spawn(async () => {
             const result = await providers.seedOpenWorkDefaultsAsync(Process);
-            if (!disposed && !result.ok) Toast.Error("Couldn’t prepare OpenWork", result.error || "Check your OpenCode settings");
+            if (!disposed && !result.ok) Toast.Error("Couldn’t prepare Camp", result.error || "Check your OpenCode settings");
         });
     }
 
@@ -354,7 +354,7 @@ module.exports = plugin.defineWindow((ctx) => {
             if (accountScreen === "dock") {
                 task.defer(() => {
                     if (!disposed) {
-                        Layout.NewDraft("/tmp/OpenWork");
+                        Layout.NewDraft("/tmp/Camp");
                     }
                 });
             }
@@ -938,7 +938,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         : "Enter the code from your authenticator app"
                     : step === "setup"
                         ? "Your workspace asks for it, and you set it up in the web app"
-                        : "To use S’more OpenWork on this computer";
+                        : "To use S’more Camp on this computer";
         const cool = uiState.authCool;
 
         let fields = null;
@@ -1070,7 +1070,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     uiState.forcedRouteDispatched = true;
                     task.defer(() => {
                         if (!disposed) {
-                            Layout.NewDraft("/tmp/OpenWork");
+                            Layout.NewDraft("/tmp/Camp");
                         }
                     });
                 } else if (forcedScreen.startsWith("settings-") && !accountScreen) {
@@ -1115,7 +1115,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             : null,
                         // Top wordmark bar + centered welcome card.
                         ui.col({ w: "full", h: "full", align: "center", raise: true, scrollY: Boolean(uiState.welcomeAuth) }, [
-                            ui.row({ w: "full", h: 64, px: 24, align: "center", shrink: false }, [
+                            ui.row({ w: "full", h: 64, pl: parts.wordmarkInset(App && App.Platform), pr: 24, align: "center", shrink: false }, [
                                 parts.flameWordmark(),
                                 ui.spacer({ grow: 1 }),
                                 uiState.welcomeAuth && uiState.authStep !== "workspace"
@@ -1174,11 +1174,11 @@ module.exports = plugin.defineWindow((ctx) => {
                                     border: "border-base",
                                     borderWidth: 1,
                                     role: "group",
-                                    label: "Welcome to S’more OpenWork",
+                                    label: "Welcome to S’more Camp",
                                 },
                                 [
                                         ui.col({ gap: 6 }, [
-                                            ui.text("Welcome to S’more OpenWork", {
+                                            ui.text("Welcome to S’more Camp", {
                                                 size: 20,
                                                 weight: "medium",
                                                 lineHeight: 28,
@@ -1209,7 +1209,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                             }),
                                             ui.button({
                                                 key: "welcome-skip",
-                                                text: "No sign in",
+                                                text: "Skip for now",
                                                 variant: "ghost",
                                                 w: "full",
                                                 onPress: view.Handler(() => {
@@ -1327,7 +1327,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // 5. The 4-step Set-up modal (`DesktopBring` .. `DesktopFolder`).
     ctx.AddDialog({
         id: "setup",
-        title: "S’more OpenWork set-up",
+        title: "S’more Camp set-up",
         size: "large",
         radius: 12,
         onDismiss() {
@@ -1415,7 +1415,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     stepNum = 2;
                 } else if (step === "work") {
                     headerTitle = "Squad";
-                    headerLine = "Use /openwork-team followed by your task to ask the lead to delegate";
+                    headerLine = "Use /camp-team followed by your task to ask the lead to delegate";
                     stepNum = 3;
                 } else if (step === "folder") {
                     headerTitle = "Choose where to work";
@@ -2233,7 +2233,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             parts.listRow({
                                 key: "folder-new-row",
                                 leading: parts.iconTile("folder", true),
-                                title: "OpenWork",
+                                title: "Camp",
                                 description: "A new folder in Documents, made when you start",
                                 right: ui.badge({ text: "Ready", variant: "success" }),
                             }),
@@ -2464,7 +2464,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // 8. Commands & slash commands (`/setup` and `/squad`).
     ctx.AddCommand({
         id: "show-archive",
-        title: `S’more OpenWork: Show last archive in ${fileManager}`,
+        title: `S’more Camp: Show last archive in ${fileManager}`,
         section: "general",
         run() {
             const dest = readOnboarding().archive;
@@ -2475,9 +2475,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddCommand({
         id: "run-setup",
-        title: "S’more OpenWork: Run set-up",
+        title: "S’more Camp: Run set-up",
         section: "general",
-        slash: { name: "setup", description: "Open S’more OpenWork set-up" },
+        slash: { name: "setup", description: "Open S’more Camp set-up" },
         run() {
             openSetupAt("bring");
         },
@@ -2485,7 +2485,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.AddCommand({
         id: "configure-squad",
-        title: "S’more OpenWork: Configure squad",
+        title: "S’more Camp: Configure squad",
         section: "model",
         slash: { name: "squad", description: "Choose lead model and team member count" },
         run() {
