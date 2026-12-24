@@ -1,12 +1,12 @@
-# S’more OpenWork
+# S’more Camp
 
-S’more OpenWork adds a setup guide, the Field Guide theme and team tools to OpenCode for macOS and Windows (`anomalyco/opencode` `v2.6.6`)
+S’more Camp adds a setup guide, the Field Guide theme and team tools to OpenCode for macOS and Windows (`anomalyco/opencode` `v2.6.6`)
 
 The desktop app is free. Select **No sign in** to use it without a S’more account. You can connect your own provider or choose **Set up later**. S’more cloud plans and model credits are optional.
 
 ## Navigation and appearance
 
-New profiles follow the system appearance and open in Sidebar with sessions grouped by Status and team members visible. Switch between Sidebar and top tabs from the title bar, or press Shift+Command+B on Mac or Ctrl+Shift+B on Windows. OpenWork remembers the layout. A narrow window uses a drawer, and Settings has its own navigation. Existing profiles keep their saved layout and grouping.
+New profiles follow the system appearance and open in Sidebar with sessions grouped by Status and team members visible. Switch between Sidebar and top tabs from the title bar, or press Shift+Command+B on Mac or Ctrl+Shift+B on Windows. Camp remembers the layout. A narrow window uses a drawer, and Settings has its own navigation. Existing profiles keep their saved layout and grouping.
 
 Home, Search sessions, New session, Automations, Settings and Help are available in both layouts. Use the session header for actions such as mute, copy and export. A command approval defaults to **Allow once**. If the runtime offers a lasting rule, the prompt shows the patterns it covers and puts **Allow always** in the menu.
 
@@ -21,16 +21,16 @@ If you write release notes for one repository, you can save “Start with what c
 3. Choose **Add memory** to save the note on this computer. **Use in model requests** starts off. When you turn it on, the local OpenCode server includes the note in requests to the selected model, including requests from connected clients. The server normally picks up the first note while it’s running. If the note doesn’t appear, check its scope and use `/reload` in OpenCode.
 4. Use **Disable** for one note or **Pause all** to stop recall and sharing. **Edit** lets you change the text, change its scope or remove it. These changes apply to future requests. They leave source files, past messages and any copies a provider received intact.
 
-OpenWork never turns a conversation into a saved memory automatically. **Save archive** is separate from importing notes. If a file changes during review, open it again. Leave passwords, keys and other sensitive information out of your notes.
+Camp never turns a conversation into a saved memory automatically. **Save archive** is separate from importing notes. If a file changes during review, open it again. Leave passwords, keys and other sensitive information out of your notes.
 
 <details>
 <summary>Storage, import locations and optional MCP access</summary>
 
-The Mac app needs Python 3. The Windows installer includes Python 3.13.17. OpenWork looks for Markdown files under `~/.claude/projects/*/memory/`, `~/.codex/memories/` and `~/.config/opencode/memories/`. Each file opens separately for review. The preview accepts UTF-8 files up to 64 KiB.
+The Mac app needs Python 3. The Windows installer includes Python 3.13.17. Camp looks for Markdown files under `~/.claude/projects/*/memory/`, `~/.codex/memories/` and `~/.config/opencode/memories/`. Each file opens separately for review. The preview accepts UTF-8 files up to 64 KiB.
 
-On first save, OpenWork adds a read-only context plugin at `plugins/smore-openwork-memory/` inside your OpenCode configuration directory. OpenCode clients using that directory share the same recall settings. The default directory is `~/.config/opencode`. The app respects `OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME`. It stores up to 100 notes in `.openwork-memory.json`, a local, unencrypted file with owner-only permissions. You can enable up to five personal notes and eight per project.
+On first save, Camp adds a read-only context plugin at `plugins/smore-openwork-memory/` inside your OpenCode configuration directory. OpenCode clients using that directory share the same recall settings. The default directory is `~/.config/opencode`. The app respects `OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME`. It stores up to 100 notes in `.openwork-memory.json`, a local, unencrypted file with owner-only permissions. You can enable up to five personal notes and eight per project.
 
-To share a note with an MCP client, enable it and check **Also share with connected MCP tools**. Configure your client to run `python3 -I` with the absolute path to `plugins/smore-openwork-memory/mcp.py` as its next argument. On Windows, use the full path to `python\python.exe` in the OpenWork installation and keep your OpenCode configuration inside your user profile. Supply your project's absolute folder as a final argument to include shared notes for that project. Without it, only shared personal notes are available. The `openwork_memories` tool can read those notes. It has no save or delete command.
+To share a note with an MCP client, enable it and check **Also share with connected MCP tools**. Configure your client to run `python3 -I` with the absolute path to `plugins/smore-openwork-memory/mcp.py` as its next argument. On Windows, use the full path to `python\python.exe` in the Camp installation and keep your OpenCode configuration inside your user profile. Supply your project's absolute folder as a final argument to include shared notes for that project. Without it, only shared personal notes are available. The `openwork_memories` tool can read those notes. It has no save or delete command.
 
 This integration adapts the context hook from [Open-Memex 0.14.0](https://github.com/stoneskin/open-memex) and uses its preference selection and secret detection. It uses a separate store and omits automatic capture, indexing and model write tools. See the [notice](bundled/openwork-memory/NOTICE) and [Apache 2.0 license](bundled/openwork-memory/LICENSE).
 
@@ -38,7 +38,7 @@ This integration adapts the context hook from [Open-Memex 0.14.0](https://github
 
 ## Architecture
 
-OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inter` and `IBM Plex Mono`). S’more’s UI layer ships as one built-in Psychoscript plugin at `packages/desktop/plugins/smore-openwork` (contract `1.22`), backed by small host hooks for app identity (`com.makesmores.openwork`, URL scheme `openwork`, profile directory `smore-openwork`), luminance-aware Flame button contrast, and default theme selection.
+Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inter` and `IBM Plex Mono`). S’more’s UI layer ships as one built-in Psychoscript plugin at `packages/desktop/plugins/smore-openwork` (contract `1.22`), backed by small host hooks for app identity (`com.makesmores.openwork`, URL scheme `openwork`, profile directory `smore-openwork`), luminance-aware Flame button contrast, and default theme selection.
 
 ### Built-in plugin contributions
 
@@ -48,7 +48,7 @@ OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`
   1. `Bring your set-up over`: Select any combination of Claude Code, Codex and OpenCode. All sources and past sessions start unchecked. Choose which instructions, skill guides, tool names and transcripts to save in a private local archive under `~/.config/smore-openwork/imported`, or select **Start fresh** to skip the archive. Open it in Finder or File Explorer from the results page or command palette. Nothing runs automatically. The archive omits tool settings and environment values. Instructions and transcripts may still contain sensitive text. Each archive includes at most 200 transcripts per tool and an index of up to 500 OpenCode sessions.
   2. `Connect your models`: Choose S’more, Venice, Antigravity, ChatGPT, Claude Code, Alibaba Model Studio, OpenRouter, Ollama, LM Studio or an OpenAI-compatible endpoint. Claude uses the local Claude Code sign-in. Custom providers need the exact model ID. Browser connections depend on the methods the local runtime offers.
   3. `Squad`: Choose a lead model, a team member model and a count (`2, 3, 4, 6, 8, 12`). `/squad` opens Settings. `/camp-team <task>` asks the lead to delegate to the configured number of `camp-member` subagents. The lead model controls the actual tool calls. Check child sessions for progress.
-  4. `Choose where to work`: Starts in `~/Documents/OpenWork`, picks an existing folder, or clones a GitHub repository.
+  4. `Choose where to work`: Starts in `~/Documents/Camp`, picks an existing folder, or clones a GitHub repository.
 - `ctx.AddTitlebarItem`: Displays `S’more cloud` when signed in to S’more, or `Sign in` when running without a S’more account.
 - `ctx.AddCommand` (`sign-out`): Requests revocation and clears the local credential. If the server was unreachable, use Security in the web app to revoke the device.
 - `ctx.AddSettingsPage` (`S’more account`), `ctx.AddDialog` (`workspaces`, `buy`) and `ctx.AddSlot` (`composer.before`): Switch workspaces, check your plan and credits, or open Stripe in your browser. If a model request fails because you’ve run out of credits, a notice appears above the composer.
@@ -56,7 +56,7 @@ OpenWork keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`
 
 ### Bundled providers and extensions
 
-`bundled/` (packaged into `S'more OpenWork.app/Contents/Resources/openwork-bundled`) and `packages/core/src/plugin/provider/smore.ts` include default definitions and extensions for:
+`bundled/` (packaged into `S'more Camp.app/Contents/Resources/openwork-bundled`) and `packages/core/src/plugin/provider/smore.ts` include default definitions and extensions for:
 
 - Providers: `venice` (`Grok 4.7`, `DeepSeek V4 Pro 0813`, `Kimi K3`), `bailian-token-plan` (`Alibaba Cloud Model Studio` 22-model catalog), and `@anthonyhaussman/opencode-agy-auth`.
 - Team extensions and skills: `smore-sessions`, `open-ultracode`, `opencode-artifact-viewer`, `opencode-split`, `opencode-voice-dictation`, and S’more agents, commands, and skills.
@@ -67,7 +67,7 @@ Use the fork’s [Windows workflow](.github/workflows/openwork-windows.yml) on a
 
 Review `openwork-windows-x64` and `windows-install-record` together. Compare the installer checksum with `SHA256SUMS.txt` and check the installed files, setup screens, OpenCode registration, memory permissions, reinstall and removal before publishing. The workflow has read-only repository access. Publishing is a separate step.
 
-The preview uses `com.makesmores.openwork` and `openwork://`. It installs by default in `%LOCALAPPDATA%\Programs\com.makesmores.openwork`. Keep work files elsewhere because setup replaces that directory. To update, quit OpenWork and run the new installer from the [download page](https://makesmores.com/openwork/). To uninstall, open **Settings → Apps → Installed apps** and select **S’more OpenWork**. Sign out first if you used a S’more account.
+The preview uses `com.makesmores.openwork` and `openwork://`. It installs by default in `%LOCALAPPDATA%\Programs\com.makesmores.openwork`. Keep work files elsewhere because setup replaces that directory. To update, quit Camp and run the new installer from the [download page](https://makesmores.com/camp/). To uninstall, open **Settings → Apps → Installed apps** and select **S’more Camp**. Sign out first if you used a S’more account.
 
 ## Building the macOS app
 
@@ -99,7 +99,7 @@ bash apps/desktop/scripts/openwork-package.sh ../../dist/rc9 0.0.4
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.
 
-Before a production release, compare the previous and candidate builds on dedicated macOS and Windows hardware as required by `packages/desktop/AGENTS.md`. Use local binaries because OpenWork’s release filenames differ from upstream’s. Run the following on each machine, with `BASE` and `HEAD_BUILD` pointing to the respective builds. Hold the release until both platforms pass.
+Before a production release, compare the previous and candidate builds on dedicated macOS and Windows hardware as required by `packages/desktop/AGENTS.md`. Use local binaries because Camp’s release filenames differ from upstream’s. Run the following on each machine, with `BASE` and `HEAD_BUILD` pointing to the respective builds. Hold the release until both platforms pass.
 
 ```bash
 cd packages/desktop
@@ -108,11 +108,11 @@ bun run perf/pre-release.ts --base "$BASE" --head "$HEAD_BUILD" --thorough
 
 ### Updating from 0.0.3
 
-Quit OpenWork, open the new Mac disk image and replace S’more OpenWork in Applications. Keep the existing profile. The upstream Mac updater expects `ai.opencode.desktop` and skips OpenWork’s `com.makesmores.openwork` bundle. The [download page](https://makesmores.com/openwork/) lists the current public version.
+Quit the app, open the new Mac disk image and drag S’more Camp into Applications. Releases before 0.0.5 were named S’more Camp, so delete that app once the new one is in place. Keep the existing profile. The upstream Mac updater expects `ai.opencode.desktop` and skips Camp’s `com.makesmores.openwork` bundle. The [download page](https://makesmores.com/camp/) lists the current public version.
 
 ## Signing in to S’more
 
-OpenWork uses `https://app.makesmores.com/app/desktop/openwork`. Check the matching code, account and workspace in the browser before approving this computer. Agents issues a single-use approval that expires after 90 seconds. `browser_auth.js` starts a temporary listener on `127.0.0.1` for up to ten minutes. The app sends the approval, state and PKCE verifier to `POST /auth/device/exchange`. Agents rechecks the session and workspace membership before issuing a device token.
+Camp uses `https://app.makesmores.com/app/desktop/openwork`. Check the matching code, account and workspace in the browser before approving this computer. Agents issues a single-use approval that expires after 90 seconds. `browser_auth.js` starts a temporary listener on `127.0.0.1` for up to ten minutes. The app sends the approval, state and PKCE verifier to `POST /auth/device/exchange`. Agents rechecks the session and workspace membership before issuing a device token.
 
 The cloud link reuses a matching browser session. A different account or workspace requires an explicit choice. An expired browser session goes through Agents sign-in. The device token stays out of browser URLs and cannot sign in to the web app.
 
@@ -146,7 +146,7 @@ The plugin copies the device token into a second Keychain or Credential Manager 
 
 The model picker shows each S’more model’s price for a million tokens in credits (`2,270 in, 6,800 out`) through `Models.SetBadges`.
 
-`POST /api/billing/model-checkout` returns a Stripe URL. OpenWork opens it in the browser and checks `GET /api/billing/model-checkouts/{id}` every three seconds. Only a matching `paid` or `ended` response confirms the outcome. If the purchase is missing or three checks fail in a row, OpenWork pauses. **Check again** checks the same purchase. **Open Billing** opens the workspace in the browser. If your session expires, sign in and check Billing before paying again.
+`POST /api/billing/model-checkout` returns a Stripe URL. Camp opens it in the browser and checks `GET /api/billing/model-checkouts/{id}` every three seconds. Only a matching `paid` or `ended` response confirms the outcome. If the purchase is missing or three checks fail in a row, Camp pauses. **Check again** checks the same purchase. **Open Billing** opens the workspace in the browser. If your session expires, sign in and check Billing before paying again.
 
 For a workspace that already has a plan, `409 plan_exists` opens `manage_url`. Manage people, roles, billing and security in the web app.
 
@@ -161,7 +161,7 @@ Every onboarding and settings screen can be rendered headlessly in an isolated `
 ```bash
 scratch=$(mktemp -d)
 RUNE_DIRS_ROOT="$scratch" \
-  "dist/rc7/S'more OpenWork.app/Contents/MacOS/OpenWork" \
+  "dist/rc7/S'more Camp.app/Contents/MacOS/OpenWork" \
   --openwork-auth-origin http://127.0.0.1:59999 \
   --live --no-local-server \
   --scheme light \

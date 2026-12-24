@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Signs S'more OpenWork.app with one fixed signing identity and packs the release files.
+# Signs S'more Camp.app with one fixed signing identity and packs the release files.
 # build-app.sh leaves the app ad-hoc signed; an ad-hoc signature changes with every build, so
 # macOS treats each release as a new app and asks again for keychain and privacy access. Signing
 # every release with the same identity keeps the app's code requirement the same across updates.
@@ -27,7 +27,7 @@ IDENTITY=${OPENWORK_CODESIGN_IDENTITY:-}
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 REPO=$(cd "$ROOT/../.." && pwd)
-APP="$DIST/S'more OpenWork.app"
+APP="$DIST/S'more Camp.app"
 [ -d "$APP" ] || die "no app at $APP (run build-app.sh first)"
 ARCH=$(lipo -archs "$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")" | tr ' ' '-')
 BUILT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
@@ -66,15 +66,15 @@ if [ -n "${OPENWORK_CODESIGN_TEAM_ID:-}" ] && [ "$team" != "$OPENWORK_CODESIGN_T
   die "signed by team $team, expected $OPENWORK_CODESIGN_TEAM_ID"
 fi
 
-base="Smore-OpenWork-$VERSION-macos-$ARCH"
+base="Smore-Camp-$VERSION-macos-$ARCH"
 rm -f "$DIST/$base.zip" "$DIST/$base.dmg"
 /usr/bin/ditto -c -k --norsrc --keepParent "$APP" "$DIST/$base.zip"
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-/usr/bin/ditto "$APP" "$stage/S'more OpenWork.app"
+/usr/bin/ditto "$APP" "$stage/S'more Camp.app"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname "S'more OpenWork" -srcfolder "$stage" -ov -format UDZO "$DIST/$base.dmg"
+hdiutil create -quiet -volname "S'more Camp" -srcfolder "$stage" -ov -format UDZO "$DIST/$base.dmg"
 codesign --force --timestamp --sign "$IDENTITY" "$DIST/$base.dmg"
 
 (cd "$DIST" && shasum -a 256 "$base.dmg" "$base.zip" > SHA256SUMS.txt)

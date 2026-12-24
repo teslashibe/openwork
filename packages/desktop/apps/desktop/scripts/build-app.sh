@@ -66,7 +66,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 case "$OPENCODE_RUNE_BUILD_CHANNEL" in
   stable)
     PRODUCT_NAME="S'more Camp"
-    BUNDLE_NAME="S'more OpenWork"
+    BUNDLE_NAME="S'more Camp"
     DEFAULT_EXE_NAME=OpenWork
     DEFAULT_BUNDLE_ID=com.makesmores.openwork
     DEFAULT_URL_SCHEME=openwork
@@ -76,7 +76,7 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     ;;
   dev)
     PRODUCT_NAME="S'more Camp Dev"
-    BUNDLE_NAME="S'more OpenWork Dev"
+    BUNDLE_NAME="S'more Camp Dev"
     DEFAULT_EXE_NAME="OpenWork Dev"
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.dev
     DEFAULT_URL_SCHEME=openwork
@@ -86,7 +86,7 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     ;;
   beta)
     PRODUCT_NAME="S'more Camp Beta"
-    BUNDLE_NAME="S'more OpenWork Beta"
+    BUNDLE_NAME="S'more Camp Beta"
     DEFAULT_EXE_NAME=opencode-desktop
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.beta
     DEFAULT_URL_SCHEME=openwork-beta
@@ -96,7 +96,7 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     ;;
   *)
     PRODUCT_NAME="S'more Camp Dev"
-    BUNDLE_NAME="S'more OpenWork Dev"
+    BUNDLE_NAME="S'more Camp Dev"
     DEFAULT_EXE_NAME=opencode-desktop
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.local
     DEFAULT_URL_SCHEME=openwork-local
@@ -107,8 +107,9 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
 esac
 DEFAULT_ICON=$ICON_DIR/icon.icns
 # PRODUCT_NAME is what people read (menu bar, About, permission prompts). BUNDLE_NAME is the
-# .app's file name: it keeps the name earlier releases shipped under, so an installed copy
-# updates in place and the download links stay valid. OPENCODE_RUNE_APP_NAME sets both.
+# .app's file name, the name in Finder and Launchpad. Releases before 0.0.5 shipped as
+# "S'more OpenWork.app", which stays in Applications until it is deleted.
+# OPENCODE_RUNE_APP_NAME sets both.
 APP_NAME=${OPENCODE_RUNE_APP_NAME:-$BUNDLE_NAME}
 DISPLAY_NAME=${OPENCODE_RUNE_APP_NAME:-$PRODUCT_NAME}
 EXE_NAME=${OPENCODE_RUNE_EXECUTABLE:-$DEFAULT_EXE_NAME}
