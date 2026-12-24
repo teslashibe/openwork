@@ -191,7 +191,7 @@ function install(ctx, env) {
                 if (savedJob && !theJob.automationId) theJob.automationId = savedJob.automationId || "";
             }
         }
-        const result = await camp.applyAsync({ Server, Process, previous, model: composerModel() }, Object.assign({}, state.draft, { stage: "done" }));
+        const result = await camp.applyAsync({ Server, Process, previous, model: composerModel(), cannotRun: env.cannotRun }, Object.assign({}, state.draft, { stage: "done" }));
         if (disposed) return;
         state.saving = false;
         if (!result.ok) {
@@ -978,7 +978,25 @@ function install(ctx, env) {
         },
     });
 
-    return { open };
+    // A member made while the composer sat on a model that needs an account fails every job. Each
+    // session on a model known not to run moves to one that does.
+    let repairing = false;
+    async function repairModels() {
+        const model = composerModel();
+        if (repairing || !model || env.cannotRun(model.providerID, model.id)) return;
+        // One pass at a time, so a session is not switched twice.
+        repairing = true;
+        try {
+            for (const member of readTeam().members) {
+                if (disposed) return;
+                if (member.sessionId) await camp.repairModelAsync(Server, member.sessionId, model, env.cannotRun);
+            }
+        } finally {
+            repairing = false;
+        }
+    }
+
+    return { open, repairModels };
 }
 
 module.exports = { install };

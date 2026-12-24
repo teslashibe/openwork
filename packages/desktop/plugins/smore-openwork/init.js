@@ -234,6 +234,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const localModels = {};
     // The integrations the server last reported a working connection for. Null until it answers.
     let linkedIds = null;
+    let campTeam = null;
     async function refreshModels() {
         const request = {};
         discovery = request;
@@ -255,34 +256,53 @@ module.exports = plugin.defineWindow((ctx) => {
             updateOnboarding({ connected, discovered });
         }
         startOnUsableModel();
+        if (linked && campTeam) task.spawn(campTeam.repairModels);
         return connected;
     }
 
-    // The model a new session can run on: the composer's own when it is free or its provider is
-    // connected, else a free one.
-    function usableModel() {
-        const catalog = Models.List();
+    // True only when a model is known not to run: the catalogue lists it, the server has said which
+    // integrations are connected, and it is neither free nor from a connected provider.
+    function cannotRun(providerId, modelId) {
+        if (!linkedIds) return false;
+        const entry = Models.List().find((m) => m.providerId === providerId && m.modelId === modelId);
+        if (!entry || entry.free || linkedIds.includes(providerId)) return false;
         const connected = readOnboarding().connected || {};
+        return !providers.ALL_ACCOUNTS.some((a) => a.serverId === providerId && connected[a.key]);
+    }
+
+    // The model a new session can run on: the composer's own, or a free one when that is known not
+    // to run.
+    function usableModel() {
         const chosen = Composer.Model();
-        const current = chosen && catalog.find((m) => m.providerId === chosen.providerId && m.modelId === chosen.modelId);
-        if (current && (current.free || (linkedIds || []).includes(current.providerId) ||
-            providers.ALL_ACCOUNTS.some((a) => a.serverId === current.providerId && connected[a.key]))) {
-            return chosen;
-        }
-        const free = catalog.find((m) => m.free);
-        return free ? { providerId: free.providerId, modelId: free.modelId } : null;
+        if (chosen && !cannotRun(chosen.providerId, chosen.modelId)) return chosen;
+        const free = Models.List().find((m) => m.free);
+        return free ? { providerId: free.providerId, modelId: free.modelId } : chosen;
     }
 
     // The host starts a new profile on the newest model of any provider the config names, which
     // can be one that needs an account. Once per profile the new-session composer moves to a model
     // that runs. `Composer.SetModel` records the pick, so later sessions start on it until the
-    // user picks another. An open session is left alone: setting its model also resets its agent.
+    // user picks another.
+    let modelCheckQueued = false;
     function startOnUsableModel() {
-        if (readOnboarding().modelChecked || !linkedIds || Sessions.Routed() || !Composer.Active() || !Composer.Model()) return;
-        const usable = usableModel();
-        if (!usable) return;
-        Composer.SetModel(usable.providerId, usable.modelId, usable.variant || null);
-        updateOnboarding({ modelChecked: true });
+        if (modelCheckQueued || readOnboarding().modelChecked) return;
+        modelCheckQueued = true;
+        // The signals that lead here fire part-way through a navigation, and `Composer.SetModel`
+        // lands a moment later on whichever composer is open by then. Setting a session's model
+        // also resets its agent, so the check waits for the navigation to finish.
+        task.spawn(async () => {
+            await task.wait(0.5);
+            modelCheckQueued = false;
+            if (readOnboarding().modelChecked || !linkedIds || !Composer.Active()) return;
+            // A session that is still loading is not routed yet, so its tab is checked too.
+            if (Sessions.Routed() || Tabs.List().some((t) => t.active && t.kind === "session")) return;
+            if (!Composer.Model()) return;
+            const usable = usableModel();
+            // No free model has loaded yet, so the next refresh tries again.
+            if (cannotRun(usable.providerId, usable.modelId)) return;
+            Composer.SetModel(usable.providerId, usable.modelId, usable.variant || null);
+            updateOnboarding({ modelChecked: true });
+        });
     }
 
     async function refreshLocal() {
@@ -2474,8 +2494,9 @@ module.exports = plugin.defineWindow((ctx) => {
     squadPanel.install(ctx, { Sessions: ctx.GetService("Sessions"), Layout, Tabs, readSquad, readOnboarding });
 
     // The camp team. Its editors are made here, after every editor above, so each keeps its place.
-    campSetup.install(ctx, {
+    campTeam = campSetup.install(ctx, {
         usableModel,
+        cannotRun,
         campScene,
         readOnboarding,
         forcedScreen,

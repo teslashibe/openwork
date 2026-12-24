@@ -415,7 +415,7 @@ async function applyAsync(env, input) {
     if (!saved.ok) return { ok: false, team, error: saved.error };
 
     // Each member has a folder of its own, which the server opens cold, so they are set up side by side.
-    const errors = await Promise.all(team.members.map((member) => syncMemberAsync(Server, member, env.model)));
+    const errors = await Promise.all(team.members.map((member) => syncMemberAsync(Server, member, env.model, env.cannotRun)));
 
     // Whatever the previous team had that this one doesn't: stop its jobs and put its session away.
     // This runs even when a member couldn't be set up, so a job that was dropped never keeps running.
@@ -437,7 +437,7 @@ async function applyAsync(env, input) {
 }
 
 // One member's session and jobs. Returns what went wrong in words, or "".
-async function syncMemberAsync(Server, member, model) {
+async function syncMemberAsync(Server, member, model, cannotRun) {
     if (member.sessionId) {
         const have = await Server.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`);
         if (have && have.status === 404) member.sessionId = "";
@@ -445,7 +445,8 @@ async function syncMemberAsync(Server, member, model) {
         else {
             const path = `/api/session/${Server.EncodeUri(member.sessionId)}`;
             await Server.RequestAsync("PATCH", path, { title: member.name, archived: false });
-            if (model && have.json && have.json.data && !have.json.data.model) await Server.RequestAsync("POST", `${path}/model`, { model });
+            const current = have.json && have.json.data ? have.json.data.model : null;
+            if (model && (!current || cannotRun(current.providerID, current.id))) await Server.RequestAsync("POST", `${path}/model`, { model });
         }
     }
     if (!member.sessionId) {
@@ -459,6 +460,14 @@ async function syncMemberAsync(Server, member, model) {
         if (error) return error;
     }
     return "";
+}
+
+// Moves one session off a model that is known not to run.
+async function repairModelAsync(Server, sessionId, model, cannotRun) {
+    const path = `/api/session/${Server.EncodeUri(sessionId)}`;
+    const have = await Server.RequestAsync("GET", path);
+    const current = good(have) && have.json && have.json.data ? have.json.data.model : null;
+    if (current && cannotRun(current.providerID, current.id)) await Server.RequestAsync("POST", `${path}/model`, { model });
 }
 
 // The agent was written to the config file a moment ago and a new folder loads it late. The session only
@@ -592,6 +601,7 @@ module.exports = {
     applyAsync,
     foldersAsync,
     runJobNowAsync,
+    repairModelAsync,
     listToolsAsync,
     parseToolLink,
     catalogConfig,
