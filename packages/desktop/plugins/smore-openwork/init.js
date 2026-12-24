@@ -13,6 +13,8 @@ const theme = require("./theme");
 const { create: createCampScene } = require("./camp_scene");
 const parts = require("./parts");
 const migration = require("./migration");
+const bring = require("./bring");
+const squadPanel = require("./squad_panel");
 const memories = require("./memories");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
@@ -37,12 +39,6 @@ const DEFAULT_SQUAD = {
     defaultModel: "",
     effort: "high",
 };
-
-function toolCountSentence(count) {
-    const words = ["Zero", "One", "Two", "Three", "Four"];
-    const w = words[count] || String(count);
-    return `${w} ${count === 1 ? "tool" : "tools"} found on this computer`;
-}
 
 function basenameOf(p) {
     const trimmed = String(p || "").replace(/[\\/]+$/, "");
@@ -75,6 +71,9 @@ module.exports = plugin.defineWindow((ctx) => {
     const Toast = ctx.GetService("Toast");
     const App = ctx.GetService("App");
     const fileManager = App.Platform === "windows" ? "File Explorer" : "Finder";
+    // The boards say "this Mac"; the same lines read "this computer" everywhere else.
+    const thisComputer = App.Platform === "macos" ? "this Mac" : "this computer";
+    const here = (text) => String(text || "").replace("this computer", thisComputer);
 
     // The moving camp scene (camp_scene.js): `campScene(view, { placement })` is the node, and its status goes in a Memo version.
     const campScene = createCampScene(ctx);
@@ -114,15 +113,18 @@ module.exports = plugin.defineWindow((ctx) => {
         step: "bring", // "bring" | "memories" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
         prov: "anti",
         moreOpen: false,
-        kinds: { ins: true, skills: true, tools: true, sess: false },
-        sources: {},
+        // Step 1: everything found starts ticked. `off` holds the keys of what stays behind and
+        // `open` the tools and parts opened to look inside.
+        off: {},
+        open: {},
         scanned: false,
         tools: [],
         scan: "pending",
         claudeAuth: { found: false, email: "" },
         archive: null,
-        bringDone: 0,
-        bringTotal: 0,
+        // The copy in progress: how many of each kind were picked, and how many have landed.
+        bringTotals: { ins: 0, skills: 0, tools: 0, sess: 0 },
+        bringAt: { ins: 0, skills: 0, tools: 0, sess: 0 },
         region: "intl",
         localStatus: {
             ollama: { running: false, models: 0, list: [], checked: false },
@@ -208,11 +210,19 @@ module.exports = plugin.defineWindow((ctx) => {
             const scanRes = await migration.scanMacToolsAsync(Process);
             if (disposed) return;
             uiState.tools = scanRes.tools;
-            uiState.sources = {};
+            uiState.off = {};
+            uiState.open = {};
             uiState.scan = scanRes.error ? "failed" : "done";
             uiState.claudeAuth = scanRes.claudeAuth;
+            // Nothing to bring over: set-up leaves out the first step and opens on the models.
+            if (nothingFound() && uiState.step === "bring") uiState.step = "models";
             bump();
         });
+    }
+
+    // The scan finished and no other tool keeps anything on this computer (`DesktopModelsNoneFound`).
+    function nothingFound() {
+        return uiState.scan === "done" && uiState.tools.length === 0;
     }
 
     // A catalog entry alone does not mean its provider has a working connection.
@@ -440,16 +450,17 @@ module.exports = plugin.defineWindow((ctx) => {
             } else {
                 uiState.step = clean;
             }
-            if (clean === "bringing" || clean === "brought") {
-                uiState.sources = { cc: true, cx: true, oc: true };
-                uiState.kinds.sess = true;
-            }
-            if (clean === "bringing") {
-                uiState.bringTotal = 166;
-                uiState.bringDone = 118;
+            if (clean === "bring") {
+                uiState.open = { cc: true, "cc/sess": true };
+            } else if (clean === "bringing") {
+                // The board stops the copy part of the way through the past sessions.
+                uiState.bringTotals = migration.kindTotals(uiState.tools, {});
+                uiState.bringAt = Object.assign({}, uiState.bringTotals, { sess: Math.floor(uiState.bringTotals.sess / 2) });
             } else if (clean === "brought") {
-                uiState.bringTotal = 166;
-                uiState.bringDone = 166;
+                const kinds = migration.kindTotals(uiState.tools, {});
+                const tools = {};
+                for (const tool of uiState.tools) tools[tool.id] = migration.toolPick(tool, {}).n;
+                uiState.archive = { ok: true, copied: migration.totalPicked(uiState.tools, {}), skipped: 0, failed: 0, dest: "", kinds, tools };
             }
         }
     }
@@ -457,8 +468,9 @@ module.exports = plugin.defineWindow((ctx) => {
     function openSetupAt(stepName) {
         review.reset();
         ensureScanned();
-        uiState.sources = {};
-        uiState.step = stepName || "bring";
+        uiState.off = {};
+        uiState.open = {};
+        uiState.step = nothingFound() && (stepName || "bring") === "bring" ? "models" : stepName || "bring";
         uiState.connectError = "";
         updateOnboarding({ stage: "setup" });
         task.defer(() => {
@@ -544,29 +556,31 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    function selectedTools() {
-        return uiState.tools.filter((tool) => uiState.sources[tool.id] === true);
+    // The tools whose memory files can be reviewed: any with something still ticked, or with nothing else to bring.
+    function memoryTools() {
+        return uiState.tools.filter((tool) => tool.memories && (!tool.groups.length || migration.toolPick(tool, uiState.off).n > 0));
     }
 
-    // Snapshot the selections before starting the copy.
+    // Snapshot what is ticked before starting the copy, then follow it kind by kind.
     function runBringOver() {
-        const tools = selectedTools();
-        const kinds = { ...uiState.kinds };
-        const total = migration.countSelectedItems(tools, kinds);
+        const total = migration.totalPicked(uiState.tools, uiState.off);
         if (!total || uiState.step !== "bring" || uiState.scan !== "done") return;
         stopTimers();
         uiState.step = "bringing";
-        uiState.bringTotal = total;
-        uiState.bringDone = 0;
+        uiState.bringTotals = migration.kindTotals(uiState.tools, uiState.off);
+        uiState.bringAt = { ins: 0, skills: 0, tools: 0, sess: 0 };
         bump();
 
-        task.spawn(async () => {
-            const result = await migration.importMacToolsAsync(Process, kinds, tools.map((tool) => tool.id));
+        migration.importMacTools(Process, migration.leftBehind(uiState.tools, uiState.off), (event) => {
             if (disposed || uiState.step !== "bringing") return;
-            uiState.archive = result;
-            uiState.bringDone = result.copied;
+            if (event.phase === "progress") {
+                uiState.bringAt = event.at;
+                bump();
+                return;
+            }
+            uiState.archive = event.result;
             uiState.step = "brought";
-            if (result.dest) updateOnboarding({ archive: result.dest });
+            if (event.result.dest) updateOnboarding({ archive: event.result.dest });
             bump();
         });
     }
@@ -1192,30 +1206,32 @@ module.exports = plugin.defineWindow((ctx) => {
                                             }),
                                         ]),
                                         ui.col({ w: "full", gap: 8 }, [
+                                            // Get started for free starts set-up without a S’more account;
+                                            // signing up or in stays one click away.
                                             ui.button({
                                                 key: "welcome-start-free",
                                                 text: "Get started for free",
                                                 variant: "primary",
                                                 w: "full",
                                                 autofocus: true,
+                                                onPress: view.Handler(() => {
+                                                    updateOnboarding({ account: "none", email: "" });
+                                                    openSetupAt("bring");
+                                                }),
+                                            }),
+                                            ui.button({
+                                                key: "welcome-sign-up",
+                                                text: "Sign up to S’more",
+                                                variant: "outline",
+                                                w: "full",
                                                 onPress: view.Handler(() => startAuth("signup")),
                                             }),
                                             ui.button({
                                                 key: "welcome-sign-in",
                                                 text: "Sign in",
-                                                variant: "outline",
-                                                w: "full",
-                                                onPress: view.Handler(() => startAuth("signin")),
-                                            }),
-                                            ui.button({
-                                                key: "welcome-skip",
-                                                text: "Skip for now",
                                                 variant: "ghost",
                                                 w: "full",
-                                                onPress: view.Handler(() => {
-                                                    updateOnboarding({ account: "none", email: "" });
-                                                    openSetupAt("bring");
-                                                }),
+                                                onPress: view.Handler(() => startAuth("signin")),
                                             }),
                                         ]),
                                     ],
@@ -1275,9 +1291,9 @@ module.exports = plugin.defineWindow((ctx) => {
     function renderProviderRow(view, acct, isConnected) {
         return parts.listRow({
             key: `prov-row-${acct.key}`,
-            leading: parts.letterTile(acct.init, false),
+            leading: parts.markTile(acct.mark, acct.init),
             title: acct.name,
-            description: acct.line,
+            description: here(acct.line),
             right: isConnected
                 ? ui.badge({ text: "Connected", variant: "success" })
                 : ui.button({
@@ -1372,26 +1388,26 @@ module.exports = plugin.defineWindow((ctx) => {
                 // S’more's models are there once a workspace is chosen, not at sign-in alone.
                 const smoreReady = hasSmore && smoreAccount.models().length > 0;
                 const anyModelReady = smoreReady || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key] && (forcedScreen || (st.discovered && st.discovered[a.key] && st.discovered[a.key].length))));
-                const selected = selectedTools();
-                const totalItems = migration.countSelectedItems(selected, uiState.kinds);
+                const totalItems = migration.totalPicked(uiState.tools, uiState.off);
+                const noneFound = nothingFound();
 
                 // Compute header (`title`, `description`, `stepNumber`).
                 let headerTitle = "Bring your set-up over";
-                let headerLine = uiState.scan === "pending" ? "Looking for tools on this computer" :
-                    uiState.scan === "failed" ? "Couldn’t check this computer. Retry or start fresh" : toolCountSentence(uiState.tools.length);
+                let headerLine = uiState.scan === "pending" ? `Looking for tools on ${thisComputer}` :
+                    uiState.scan === "failed" ? `Couldn’t check ${thisComputer}. Retry or start fresh` : "Open a tool to choose what comes over";
                 let stepNum = 1;
 
                 if (step === "memories") {
                     headerTitle = "Review memories";
-                    headerLine = "Add one note at a time. Saving an archive never adds memories";
+                    headerLine = "Add one note at a time. Bringing a set-up over never adds memories";
                 } else if (step === "bringing") {
                     headerTitle = "Bringing it over";
                     headerLine = "Copies only, your other tools stay as they are";
                     stepNum = 1;
                 } else if (step === "brought") {
                     const archive = uiState.archive || {};
-                    headerTitle = archive.failed ? "Some items couldn’t be archived" : "Local archive";
-                    headerLine = `${uiState.bringDone} copied, ${archive.skipped || 0} skipped, ${archive.failed || 0} failed`;
+                    headerTitle = archive.failed ? "Some items couldn’t be copied" : "Your set-up is here";
+                    headerLine = `${migration.plural(archive.copied || 0, "item")} copied, the originals are untouched`;
                     stepNum = 1;
                 } else if (step === "models") {
                     headerTitle = "Connect your models";
@@ -1410,12 +1426,12 @@ module.exports = plugin.defineWindow((ctx) => {
                         const up = Boolean(uiState.localStatus[pv.key] && uiState.localStatus[pv.key].running);
                         headerLine = up ? `${pv.name} is running locally` : `${pv.name}’s server isn’t running`;
                     } else {
-                        headerLine = pv.line;
+                        headerLine = here(pv.line);
                     }
                     stepNum = 2;
                 } else if (step === "work") {
                     headerTitle = "Squad";
-                    headerLine = "Use /camp-team followed by your task to ask the lead to delegate";
+                    headerLine = "A lead model splits each request across team members";
                     stepNum = 3;
                 } else if (step === "folder") {
                     headerTitle = "Choose where to work";
@@ -1429,81 +1445,49 @@ module.exports = plugin.defineWindow((ctx) => {
 
                 // ── STEP 1A: Bring your set-up over (`DesktopBring.dc.html`) ──────────────
                 if (step === "bring") {
-                    const toolRows = uiState.tools.map((t) =>
-                        ui.checkbox({
-                            key: `found-${t.id}`,
-                            text: t.name,
-                            w: "full",
-                            minH: 56,
-                            px: 16,
-                            py: 10,
-                            surface: "layer-1",
-                            description: migration.formatToolLine(t, null),
-                            checked: uiState.sources[t.id] === true,
-                            onChange: view.Handler((ev) => {
-                                uiState.sources[t.id] = Boolean(ev && ev.checked);
-                                bump();
-                            }),
-                        }),
-                    );
-                    const kindDefs = [
-                        ["ins", "Instructions"],
-                        ["skills", "Skill guides"],
-                        ["tools", "Tool names"],
-                        ["sess", "Past sessions"],
-                    ];
+                    const rows = bring.found(view, uiState, bump);
                     bodyNodes = [
-                        parts.section("Choose sources", [
-                            toolRows.length ? parts.listCard("found-tools-list", toolRows) :
-                                ui.text(headerLine, { size: 13, color: "text-weak", wrap: true }),
+                        parts.section(`Found on ${thisComputer}`, [
+                            rows.length ? parts.listCard("found-tools-list", rows) : null,
+                            rows.length ? ui.text(`${migration.plural(totalItems, "item")} picked`, { size: 13, color: "text-weak" }) : null,
                         ]),
-                        parts.section("What to bring", [
-                            ui.row({ w: "full", gap: 20, wrap: true }, kindDefs.map(([k, label]) =>
-                                ui.checkbox({
-                                    key: `kind-check-${k}`,
-                                    text: label,
-                                    checked: Boolean(uiState.kinds[k]),
-                                    onChange: view.Handler((ev) => {
-                                        uiState.kinds[k] = Boolean(ev && ev.checked);
-                                        bump();
-                                    }),
-                                }),
-                            )),
-                        ]),
-                        ui.text("Only selected sources go into the local archive. Files may contain private text. Nothing runs automatically", { size: 13, color: "text-weak", wrap: true }),
                     ];
-                    if (selected.length && !totalItems) headerLine = "Choose a category available in the selected sources";
-                    if (totalItems) headerLine = `${totalItems} ${totalItems === 1 ? "item" : "items"} selected`;
+                    const withMemories = memoryTools();
                     footerLeft = [
                         ui.button({
                             key: "bring-start-fresh",
                             text: "Start fresh",
                             variant: "ghost",
                             onPress: view.Handler(() => {
-                                uiState.sources = {};
                                 uiState.step = "models";
                                 bump();
                             }),
                         }),
-                        selected.some((t) => t.memories) ? ui.button({
+                        withMemories.length ? ui.button({
                             key: "bring-memories", text: "Review memories", variant: "outline",
                             onPress: view.Handler(() => {
                                 uiState.step = "memories";
-                                review.load(selected.map((t) => t.id));
+                                review.load(withMemories.map((t) => t.id));
                             }),
                         }) : null,
                     ];
                     footerRight = [
                         ui.button({
                             key: "bring-it-over",
-                            text: uiState.scan === "failed" ? "Retry" : "Save archive",
-                            disabled: !totalItems && uiState.scan !== "failed",
+                            text: uiState.scan === "failed" ? "Retry" : "Bring it over",
+                            disabled: uiState.scan === "pending",
                             variant: "primary",
                             onPress: view.Handler(() => {
-                                if (uiState.scan !== "failed") return runBringOver();
-                                uiState.scanned = false;
-                                uiState.scan = "pending";
-                                ensureScanned();
+                                if (uiState.scan === "failed") {
+                                    uiState.scanned = false;
+                                    uiState.scan = "pending";
+                                    ensureScanned();
+                                    bump();
+                                    return;
+                                }
+                                // With nothing ticked there is nothing to copy, so set-up moves on.
+                                if (totalItems) return runBringOver();
+                                uiState.step = "models";
                                 bump();
                             }),
                         }),
@@ -1511,7 +1495,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
 
                 else if (step === "memories") {
-                    bodyNodes = review.render(view, selected.map((t) => t.id));
+                    bodyNodes = review.render(view, memoryTools().map((t) => t.id));
                     footerLeft = [ui.button({
                         key: "memory-back", text: "Back to set-up", variant: "ghost",
                         onPress: view.Handler(() => { review.reset(); uiState.step = "bring"; bump(); }),
@@ -1519,19 +1503,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
                 // ── STEP 1B: Bringing it over (`DesktopBringing.dc.html`) ─────────────────
                 else if (step === "bringing") {
-                    const tot = Math.max(1, uiState.bringTotal || totalItems || 1);
-                    const cur = Math.min(tot, uiState.bringDone);
-                    bodyNodes = forcedScreen ? [
-                        parts.section(`${cur} of ${tot} items`, [
-                            ui.progressBar({
-                                key: "bringing-progress",
-                                w: "full",
-                                value: cur,
-                                max: tot,
-                                label: "Items copied",
-                            }),
-                        ]),
-                    ] : [ui.text(`Archiving up to ${tot} items on this computer…`, { size: 14, color: "text-weak" })];
+                    bodyNodes = bring.copying(uiState.bringTotals, uiState.bringAt);
                     footerRight = [
                         ui.button({
                             key: "bringing-disabled",
@@ -1544,30 +1516,26 @@ module.exports = plugin.defineWindow((ctx) => {
 
                 // ── STEP 1C: Your set-up is here (`DesktopBrought.dc.html`) ───────────────
                 else if (step === "brought") {
-                    const copiedRows = selected
-                        .map((t) => {
-                            const line = migration.formatToolLine(t, uiState.kinds);
-                            if (!line) return null;
-                            return parts.listRow({
-                                key: `copied-${t.id}`,
-                                leading: parts.letterTile(t.init, false),
-                                title: t.name,
-                                description: line,
-                                right: ui.badge({ text: "Copied", variant: "success" }),
-                            });
-                        })
-                        .filter(Boolean);
-                    bodyNodes = forcedScreen ? [parts.listCard("copied-tools-list", copiedRows)] : [
-                        ui.text(uiState.archive.dest
-                            ? `Review the files in ${fileManager}. The archive can include up to 200 transcripts per tool and an index of up to 500 OpenCode sessions`
-                            : "Couldn’t finish the archive. Check your file permissions and available space", { size: 14, wrap: true }),
-                        uiState.archive.dest ? ui.button({ text: `Show in ${fileManager}`, variant: "outline",
-                            onPress: view.Handler(() => System.Reveal(uiState.archive.dest)) }) : null,
+                    const archive = uiState.archive || {};
+                    // The copy is bounded, so it says when something stayed behind or didn't land.
+                    const left = [
+                        archive.skipped ? `${migration.plural(archive.skipped, "item")} left out` : "",
+                        archive.failed ? `${migration.plural(archive.failed, "item")} couldn’t be copied` : "",
+                    ].filter(Boolean).join(", ");
+                    bodyNodes = bring.copied(view, uiState, archive, [
+                        left ? ui.text(`${left}. The copy takes up to 200 transcripts from each tool`, { size: 13, color: "text-weak", wrap: true }) : null,
+                        !archive.dest && !forcedScreen
+                            ? ui.text("Couldn’t finish the copy. Check your file permissions and available space", { size: 14, wrap: true })
+                            : null,
+                    ]);
+                    footerLeft = [
+                        archive.failed || !archive.copied ? ui.button({ text: "Back", variant: "ghost", onPress: view.Handler(() => {
+                            uiState.step = "bring";
+                            bump();
+                        }) }) : null,
+                        archive.dest ? ui.button({ key: "brought-reveal", text: `Show in ${fileManager}`, variant: "ghost",
+                            onPress: view.Handler(() => System.Reveal(archive.dest)) }) : null,
                     ];
-                    footerLeft = [ui.button({ text: "Back", variant: "ghost", onPress: view.Handler(() => {
-                        uiState.step = "bring";
-                        bump();
-                    }) })];
                     footerRight = [
                         ui.button({
                             key: "brought-continue",
@@ -1604,9 +1572,11 @@ module.exports = plugin.defineWindow((ctx) => {
                             }),
                     });
 
-                    const primaryRows = [smoreRow].concat(
-                        providers.PRIMARY_ACCOUNTS.map((a) => renderProviderRow(view, a, Boolean(conn[a.key]))),
-                    );
+                    // S’more sits after the sign-ins this computer already has and before the accounts that take a key.
+                    const primaryRows = providers.PRIMARY_ACCOUNTS.flatMap((a) => {
+                        const row = renderProviderRow(view, a, Boolean(conn[a.key]));
+                        return a.key === "venice" ? [smoreRow, row] : [row];
+                    });
                     const moreRows = providers.MORE_ACCOUNTS.map((a) =>
                         renderProviderRow(view, a, Boolean(conn[a.key])),
                     );
@@ -1633,7 +1603,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         }) }),
                     ];
                     footerLeft = [
-                        ui.button({
+                        noneFound ? null : ui.button({
                             key: "models-back",
                             text: "Back",
                             variant: "ghost-muted",
@@ -1703,7 +1673,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         parts.listCard("venice-card", [
                             parts.listRow({
                                 key: "venice-open-row",
-                                leading: parts.letterTile("V", false),
+                                leading: parts.markTile("venice", "V"),
                                 title: "Venice",
                                 description: "Sign up in the browser pane, then copy your key",
                                 right: ui.button({
@@ -1791,7 +1761,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     const rows = [
                         parts.listRow({
                             key: "connect-top-row",
-                            leading: parts.letterTile(pv.init, false),
+                            leading: parts.markTile(pv.mark, pv.init),
                             title: pv.name,
                             description: statusText,
                             right: [
@@ -2347,7 +2317,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         key: "setup-header",
                         title: headerTitle,
                         description: headerLine,
-                        badge: `${stepNum} of 4`,
+                        badge: noneFound ? `${stepNum - 1} of 3` : `${stepNum} of 4`,
                         hideClose: false,
                     }),
                     ui.col(
@@ -2460,6 +2430,9 @@ module.exports = plugin.defineWindow((ctx) => {
             );
         },
     });
+
+    // The squad's side panel and its header button (`DesktopApp.dc.html`, `squadOpen`).
+    squadPanel.install(ctx, { Sessions: ctx.GetService("Sessions"), Layout, Tabs, readSquad, readOnboarding });
 
     // 8. Commands & slash commands (`/setup` and `/squad`).
     ctx.AddCommand({

@@ -44,17 +44,22 @@ const CURATED_MODELS = {
 
 function accountMeta(acctKey, customName) {
     if (acctKey === "smore") {
-        return { key: "smore", init: "S", name: "S’more" };
+        return { key: "smore", init: "S", mark: "", name: "S’more" };
     }
     if (acctKey === "own" && customName) {
         const init = String(customName).trim().slice(0, 2).toUpperCase() || "KY";
-        return { key: "own", init, name: customName };
+        return { key: "own", init, mark: "", name: customName };
     }
     const found = providers.ALL_ACCOUNTS.find((a) => a.key === acctKey || a.serverId === acctKey);
     if (found) {
-        return { key: found.key, init: found.init, name: found.name };
+        return { key: found.key, init: found.init, mark: found.mark, name: found.name };
     }
-    return { key: acctKey || "smore", init: "S", name: "S’more" };
+    return { key: acctKey || "smore", init: "S", mark: "", name: "S’more" };
+}
+
+// An account's own mark on a tile: S’more's flame, a provider's mark, or its letters.
+function accountTile(acct) {
+    return acct.key === "smore" ? parts.flameTile() : parts.markTile(acct.mark, acct.init);
 }
 
 function accountKeyFromModel(modelValue) {
@@ -127,15 +132,26 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
     return options;
 }
 
-function resolveSquadValues(squadState, onboardingState, options) {
-    const conn = onboardingState.connected || {};
-    const firstExternal = providers.ALL_ACCOUNTS.find((a) => conn[a.key]);
-    const preferredPrefix = firstExternal ? firstExternal.serverId : "smore";
-    const preferredOpt = options.find((o) => o.value.startsWith(`${preferredPrefix}/`)) || options[0] || { value: "", label: "" };
+// The squad starts on the first account that has models, in the order the models step lists them
+// (`DesktopWork.dc.html`): the lead on that account's first model, its largest, and the team
+// members on the one half-way down its list, a mid-sized one.
+const DEFAULT_ORDER = Object.freeze(["claude-agent", "openai", "google-agy", "smore"]);
 
+function startingSquad(options) {
+    const prefixes = DEFAULT_ORDER.concat(providers.ALL_ACCOUNTS.map((a) => a.serverId));
+    for (const prefix of prefixes) {
+        const own = options.filter((o) => o.value.startsWith(`${prefix}/`));
+        if (own.length) return { lead: own[0].value, crew: own[Math.floor(own.length / 2)].value };
+    }
+    const first = options[0] ? options[0].value : "";
+    return { lead: first, crew: first };
+}
+
+function resolveSquadValues(squadState, _onboardingState, options) {
+    const start = startingSquad(options);
     const valid = (v) => options.some((o) => o.value === v);
-    const lead = valid(squadState.lead) ? squadState.lead : preferredOpt.value;
-    const crew = valid(squadState.crew) ? squadState.crew : preferredOpt.value;
+    const lead = valid(squadState.lead) ? squadState.lead : start.lead;
+    const crew = valid(squadState.crew) ? squadState.crew : start.crew;
     const defaultModel = valid(squadState.defaultModel) ? squadState.defaultModel : lead;
     const count = SQUAD_SIZES.includes(String(squadState.count)) ? String(squadState.count) : "4";
     const effort = ["low", "medium", "high"].includes(squadState.effort) ? squadState.effort : "high";
@@ -155,7 +171,7 @@ function renderSquadSection(opts) {
     const sizeOptions = SQUAD_SIZES.map((n) => ({ value: n, label: n }));
     const crewTiles = [];
     for (let i = 0; i < countNum; i++) {
-        crewTiles.push(parts.letterTile(crewAcct.init, true));
+        crewTiles.push(accountTile(crewAcct));
     }
 
     return ui.col({ w: "full", gap: 16 }, [
@@ -164,7 +180,7 @@ function renderSquadSection(opts) {
                 parts.listRow({
                     key: "smore-squad-lead",
                     title: "Lead model",
-                    description: "Plans the work and checks what comes back",
+                    description: "Plans the work and checks what comes back, starts on your largest connected model",
                     right: ui.select({
                         key: "smore-squad-lead-select",
                         value: values.lead,
@@ -186,7 +202,7 @@ function renderSquadSection(opts) {
                 parts.listRow({
                     key: "smore-squad-crew",
                     title: "Team member model",
-                    description: "The model every team member runs on",
+                    description: "The model every team member runs on, starts on a mid-sized one",
                     right: ui.select({
                         key: "smore-squad-crew-select",
                         value: values.crew,
@@ -212,7 +228,7 @@ function renderSquadSection(opts) {
                             label: summaryLine,
                         },
                         [
-                            parts.letterTile(leadAcct.init, false),
+                            accountTile(leadAcct),
                             ui.icon("arrow-right", { size: 16, color: "icon-weak" }),
                             ...crewTiles,
                             ui.spacer({ grow: 1 }),
@@ -294,7 +310,7 @@ function renderSquadCodeBlock(view, rawCode, squadDefaults, onboardingState, Tab
         const sid = m.sessionId ? String(m.sessionId) : "";
         return parts.listRow({
             key: `squad-member-${idx}`,
-            leading: parts.letterTile(m.init || crewAcct.init, true),
+            leading: m.init ? parts.letterTile(m.init, true) : accountTile(crewAcct),
             title: String(m.name || `Team member ${idx + 1}`),
             description: String(m.task || ""),
             right: [
@@ -330,7 +346,7 @@ function renderSquadCodeBlock(view, rawCode, squadDefaults, onboardingState, Tab
         ]),
         parts.listRow({
             key: "squad-lead-row",
-            leading: parts.letterTile(leadAcct.init, false),
+            leading: accountTile(leadAcct),
             title: "Lead",
             description: String(spec.leadTask || "Plans the work and checks what comes back"),
             right: ui.badge({ text: String(spec.leadBadge || leadModel), variant: "subtle" }),
@@ -343,6 +359,7 @@ module.exports = {
     SQUAD_SIZES,
     EFFORT_OPTIONS,
     accountMeta,
+    accountTile,
     accountKeyFromModel,
     buildModelOptions,
     resolveSquadValues,

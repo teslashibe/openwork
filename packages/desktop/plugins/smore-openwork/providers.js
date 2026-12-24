@@ -2,19 +2,22 @@
 // wiring for Set-up Step 2 (`DesktopModels.dc.html`, `DesktopVenice.dc.html`, `DesktopConnect*.dc.html`).
 
 const config = require("./config");
+// The accounts in the order of `DesktopModels.dc.html`: the sign-ins already on this computer
+// first, then the ones that take a key, then the local ones. `mark` names the icon in `icons/`;
+// "this computer" in a line reads "this Mac" on macOS.
 const PRIMARY_ACCOUNTS = [
-    { key: "venice", serverId: "venice", init: "V", name: "Venice", line: "Private, open-weight models" },
-    { key: "or", serverId: "openrouter", init: "OR", name: "OpenRouter", line: "Free models with a free account" },
-    { key: "anti", serverId: "google-agy", init: "AG", name: "Antigravity", line: "Sign in through your browser" },
-    { key: "gpt", serverId: "openai", init: "CG", name: "ChatGPT", line: "Sign in with ChatGPT, also runs Codex" },
-    { key: "claude", serverId: "claude-agent", init: "CL", name: "Claude", line: "Uses your local Claude sign-in" },
+    { key: "claude", serverId: "claude-agent", init: "CL", mark: "claude", name: "Claude", line: "Uses Claude Code on this computer" },
+    { key: "gpt", serverId: "openai", init: "CG", mark: "openai", name: "ChatGPT", line: "Sign in with ChatGPT, also runs Codex" },
+    { key: "anti", serverId: "google-agy", init: "G", mark: "google", name: "Google", line: "Sign in with Antigravity in your browser" },
+    { key: "venice", serverId: "venice", init: "V", mark: "venice", name: "Venice", line: "Private, open-weight models" },
+    { key: "or", serverId: "openrouter", init: "OR", mark: "openrouter", name: "OpenRouter", line: "Free models with a free account" },
+    { key: "ollama", serverId: "ollama", init: "OL", mark: "ollama", name: "Ollama", line: "Local models that run on this computer" },
 ];
 
 const MORE_ACCOUNTS = [
-    { key: "ali", serverId: "bailian-token-plan", init: "AM", name: "Alibaba Model Studio", line: "API key" },
-    { key: "ollama", serverId: "ollama", init: "OL", name: "Ollama", line: "Runs on this computer" },
-    { key: "lm", serverId: "lmstudio", init: "LM", name: "LM Studio", line: "Runs on this computer" },
-    { key: "own", serverId: "custom", init: "KY", name: "Your own API key", line: "Any other provider" },
+    { key: "ali", serverId: "bailian-token-plan", init: "AM", mark: "alibaba", name: "Alibaba Model Studio", line: "API key" },
+    { key: "lm", serverId: "lmstudio", init: "LM", mark: "lmstudio", name: "LM Studio", line: "Local models that run on this computer" },
+    { key: "own", serverId: "custom", init: "KY", mark: "", name: "Your own API key", line: "Any other provider" },
 ];
 
 const ALL_ACCOUNTS = PRIMARY_ACCOUNTS.concat(MORE_ACCOUNTS);
@@ -29,7 +32,8 @@ const FLOWS = {
     anti: {
         key: "anti",
         serverId: "google-agy",
-        init: "AG",
+        init: "G",
+        mark: "google",
         name: "Antigravity",
         kind: "browser",
         line: "Antigravity opens in your browser",
@@ -39,6 +43,7 @@ const FLOWS = {
         key: "gpt",
         serverId: "openai",
         init: "CG",
+        mark: "openai",
         name: "ChatGPT",
         kind: "browser",
         line: "ChatGPT opens in your browser",
@@ -48,6 +53,7 @@ const FLOWS = {
         key: "claude",
         serverId: "claude-agent",
         init: "CL",
+        mark: "claude",
         name: "Claude",
         kind: "found",
         line: "Connect through Claude Code on this computer",
@@ -59,6 +65,7 @@ const FLOWS = {
         key: "ali",
         serverId: "bailian-token-plan",
         init: "AM",
+        mark: "alibaba",
         name: "Alibaba Model Studio",
         kind: "key",
         region: true,
@@ -73,6 +80,7 @@ const FLOWS = {
         key: "or",
         serverId: "openrouter",
         init: "OR",
+        mark: "openrouter",
         name: "OpenRouter",
         kind: "key",
         line: "Paste a key from OpenRouter",
@@ -87,6 +95,7 @@ const FLOWS = {
         key: "ollama",
         serverId: "ollama",
         init: "OL",
+        mark: "ollama",
         name: "Ollama",
         kind: "local",
         defaultAddr: "http://localhost:11434",
@@ -97,6 +106,7 @@ const FLOWS = {
         key: "lm",
         serverId: "lmstudio",
         init: "LM",
+        mark: "lmstudio",
         name: "LM Studio",
         kind: "local",
         defaultAddr: "http://localhost:1234",
@@ -407,24 +417,13 @@ async function readConnectedServerProvidersAsync(Server) {
     }
 }
 
-const PY_SEED_DEFAULTS = `
+const PY_SEED_DEFAULTS = config.BUNDLED + `
 import shutil
 defaults = payload
 if paths:
     print(json.dumps({"ok":True, "changed":False}))
     sys.exit(0)
-bundled_candidates = []
-exe_dir = os.path.dirname(os.path.abspath(sys.executable))
-for cand in (
-    os.path.join(os.path.dirname(exe_dir), "openwork-bundled") if os.name == "nt" else "",
-    os.environ.get("SMORE_OPENWORK_BUNDLED_DIR") or "",
-    "/Applications/S'more OpenWork.app/Contents/Resources/openwork-bundled",
-    os.path.join(home, "Applications", "S'more OpenWork.app", "Contents", "Resources", "openwork-bundled"),
-):
-    if cand and os.path.isdir(cand):
-        bundled_candidates.append(cand)
-
-bundled_dir = bundled_candidates[0] if bundled_candidates else ""
+bundled_dir = find_bundled(home)
 if bundled_dir:
     defaults_file = os.path.join(bundled_dir, "opencode-defaults.json")
     if os.path.isfile(defaults_file):

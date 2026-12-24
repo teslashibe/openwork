@@ -27,6 +27,22 @@ if paths and (path.is_symlink() or not stat.S_ISREG(path.stat().st_mode)):
 before = path.read_bytes().decode("utf8") if paths else "{}"
 `;
 
+// Where the installed app keeps the agents, commands and skills it puts in OpenCode's folder on
+// first start; "" in a build that isn't installed.
+const BUNDLED = `
+def find_bundled(home):
+    exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    for cand in (
+        os.path.join(os.path.dirname(exe_dir), "openwork-bundled") if os.name == "nt" else "",
+        os.environ.get("SMORE_OPENWORK_BUNDLED_DIR") or "",
+        "/Applications/S'more OpenWork.app/Contents/Resources/openwork-bundled",
+        os.path.join(home, "Applications", "S'more OpenWork.app", "Contents", "Resources", "openwork-bundled"),
+    ):
+        if cand and os.path.isdir(cand):
+            return cand
+    return ""
+`;
+
 const PARSER = `
 def distinct(pairs):
     if len(dict(pairs)) != len(pairs): raise ValueError("Duplicate config key")
@@ -123,4 +139,4 @@ async function write(Process, edit, payload) {
     }
 }
 
-module.exports = { write, PARSER };
+module.exports = { write, PARSER, BUNDLED };
