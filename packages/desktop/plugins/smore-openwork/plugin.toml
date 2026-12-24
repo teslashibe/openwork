@@ -3,7 +3,7 @@ id = "smore-openwork"
 name = "S’more Camp"
 version = "0.0.4"
 contract = "1.22"
-description = "The theme, the welcome screen, set-up, the S’more account and the S’more cloud link"
+description = "The theme, the welcome screen, set-up, the camp team, the S’more account and the S’more cloud link"
 capabilities = [
   "network",
   "process",
@@ -27,6 +27,11 @@ scope = "global"
 # The chosen workspace's id and the name of the keychain item the model runtime reads. No secret.
 [[stores]]
 name = "account"
+scope = "global"
+
+# The camp team: who is on it, their jobs, and the ids of their sessions and automations.
+[[stores]]
+name = "camp"
 scope = "global"
 
 [[settings_search]]

@@ -6,6 +6,7 @@
 // 5. Title-bar `S’more cloud` / `Sign in` item (`ctx.AddTitlebarItem`)
 // 6. Settings › Squad (`ctx.AddSettingsPage`) and timeline `Squad` card (`ctx.AddCodeBlock`)
 // 7. The S’more account: workspace, credits and the S’more model provider (`account_ui.js`)
+// 8. The camp team: its full-window set-up and its section at the top of the sidebar (`camp_setup.js`)
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
@@ -15,6 +16,7 @@ const parts = require("./parts");
 const migration = require("./migration");
 const bring = require("./bring");
 const squadPanel = require("./squad_panel");
+const campSetup = require("./camp_setup");
 const memories = require("./memories");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
@@ -395,6 +397,9 @@ module.exports = plugin.defineWindow((ctx) => {
             } else if (forcedScreen === "signin-workspace") {
                 uiState.authStep = "workspace";
             }
+        } else if (forcedScreen.startsWith("camp-")) {
+            // The camp team's set-up at a step (`camp-team`, `camp-own`, `camp-jobs`, `camp-tools`), over the app.
+            updateOnboarding({ stage: "done", account: "none", email: "", connected: { venice: true } });
         } else if (forcedScreen === "done" || forcedScreen === "done-no-account") {
             const noAcct = forcedScreen === "done-no-account";
             updateOnboarding({
@@ -2433,6 +2438,22 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // The squad's side panel and its header button (`DesktopApp.dc.html`, `squadOpen`).
     squadPanel.install(ctx, { Sessions: ctx.GetService("Sessions"), Layout, Tabs, readSquad, readOnboarding });
+
+    // The camp team. Its editors are made here, after every editor above, so each keeps its place.
+    campSetup.install(ctx, {
+        campScene,
+        readOnboarding,
+        forcedScreen,
+        App,
+        Store,
+        Server,
+        Process,
+        Tabs,
+        Toast,
+        Sessions: ctx.GetService("Sessions"),
+        Images: ctx.GetService("Images"),
+        Notifications: ctx.GetService("Notifications"),
+    });
 
     // 8. Commands & slash commands (`/setup` and `/squad`).
     ctx.AddCommand({
