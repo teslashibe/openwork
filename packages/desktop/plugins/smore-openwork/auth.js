@@ -63,7 +63,11 @@ function sharedName(name) {
 
 function create(services, originArg) {
     const windows = services.App && services.App.Platform === "windows";
-    const USER_AGENT = windows ? "SmoreOpenWork (Windows)" : "SmoreOpenWork (Macintosh)";
+    const linux = services.App && services.App.Platform === "linux";
+    // Windows and Linux keep the runtime's copy of the token in the app's own secret store and
+    // hand it over through the app's executable (`share`); only macOS has `/usr/bin/security`.
+    const viaApp = windows || linux;
+    const USER_AGENT = windows ? "SmoreOpenWork (Windows)" : linux ? "SmoreOpenWork (Linux)" : "SmoreOpenWork (Macintosh)";
     const Http = services.Http;
     const Process = services.Process;
     const origin = resolveOrigin(originArg);
@@ -80,7 +84,7 @@ function create(services, originArg) {
     let deviceName = "";
     if (Process && typeof Process.RunAsync === "function") {
         Promise.resolve()
-            .then(() => Process.RunAsync(windows
+            .then(() => Process.RunAsync(viaApp
                 ? { program: "openwork-python", args: ["-I", "-c", "import platform; print(platform.node())"], timeout: 5 }
                 : { program: "/usr/sbin/scutil", args: ["--get", "ComputerName"], timeout: 5 }))
             .then((out) => {
@@ -332,8 +336,9 @@ function create(services, originArg) {
         }
     }
 
-    // The model runtime gets a separate copy of the device token, in Windows
-    // Credential Manager via Secrets or in the macOS Keychain via security's stdin.
+    // The model runtime gets a separate copy of the device token: in Windows Credential Manager
+    // or the Linux keyring (Secret Service) via Secrets, or in the macOS Keychain via
+    // security's stdin.
     //
     // An item that is already right is left alone, and one with another value is deleted and
     // made again: macOS asks the person before it changes an item in place.
@@ -344,7 +349,7 @@ function create(services, originArg) {
         if (!account || !/^smd_[A-Za-z0-9_-]{16,256}$/.test(token)) {
             return false;
         }
-        if (windows) return Boolean(Secrets && Secrets.Available() && await Secrets.SetAsync(`gateway.${account}`, token));
+        if (viaApp) return Boolean(Secrets && Secrets.Available() && await Secrets.SetAsync(`gateway.${account}`, token));
         const item = `-s ${sharedService} -a ${account}`;
         const found = await security(`find-generic-password ${item} -w\n`);
         if (found.ok && found.text === token) {
@@ -365,7 +370,7 @@ function create(services, originArg) {
         if (!account) {
             return false;
         }
-        if (windows) return Boolean(Secrets && Secrets.Available() && await Secrets.DeleteAsync(`gateway.${account}`));
+        if (viaApp) return Boolean(Secrets && Secrets.Available() && await Secrets.DeleteAsync(`gateway.${account}`));
         const removed = await security(`delete-generic-password -s ${sharedService} -a ${account}\n`);
         return removed.ok;
     }
@@ -374,7 +379,8 @@ function create(services, originArg) {
     // the keychain item and has no secret in it.
     function sharedCommand(name) {
         const account = sharedName(name);
-        if (windows && account) return ["opencode-desktop.exe", "--openwork-model-identity", account];
+        // The first word stands for this app: `gateway.js` puts the installed app's path there.
+        if (viaApp && account) return [windows ? "opencode-desktop.exe" : "smore-camp", "--openwork-model-identity", account];
         return account ? [SECURITY_TOOL, "find-generic-password", "-s", sharedService, "-a", account, "-w"] : null;
     }
 
