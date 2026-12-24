@@ -59,7 +59,7 @@ pub fn warm_gpu_if_asked() {
 pub fn handle_cli_query() {
     // Read only the gateway copy. As with the macOS keychain command, other
     // processes under the same user can read this copy of the device token.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     if std::env::args().nth(1).as_deref() == Some("--openwork-model-identity") {
         use std::io::{IsTerminal, Write};
         let mut out = std::io::stdout().lock();

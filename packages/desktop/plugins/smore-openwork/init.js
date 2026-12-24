@@ -73,7 +73,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Tabs = ctx.GetService("Tabs");
     const Toast = ctx.GetService("Toast");
     const App = ctx.GetService("App");
-    const fileManager = App.Platform === "windows" ? "File Explorer" : "Finder";
+    const fileManager = App.Platform === "windows" ? "File Explorer" : App.Platform === "macos" ? "Finder" : "your file manager";
     // The boards say "this Mac"; the same lines read "this computer" everywhere else.
     const thisComputer = App.Platform === "macos" ? "this Mac" : "this computer";
     const here = (text) => String(text || "").replace("this computer", thisComputer);

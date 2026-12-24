@@ -20,6 +20,11 @@ if os.name == "nt" and payload["identity"]:
     desktop = Path(sys.executable).parent.parent / "opencode-desktop.exe"
     if not desktop.is_file(): raise ValueError("Missing S’more Camp installation")
     payload["identity"]["command"][0] = str(desktop)
+elif sys.platform.startswith("linux") and payload["identity"]:
+    # The app names itself (the AppImage file, or its executable): Python is the system's here.
+    desktop = Path(os.environ.get("SMORE_OPENWORK_APP") or "")
+    if not desktop.is_absolute() or not desktop.is_file(): raise ValueError("Missing S’more Camp installation")
+    payload["identity"]["command"][0] = str(desktop)
 for section, key in (("providers","provider"), ("identities","identity")):
     if payload[key]:
         data.setdefault(section, {})["smore"] = payload[key]
