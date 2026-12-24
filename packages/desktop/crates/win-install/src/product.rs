@@ -14,7 +14,7 @@ pub const DLL: &str = "opencode-desktop.dll";
 /// Display publisher name shown in Apps & features and PE `CompanyName`.
 pub const PUBLISHER: &str = "S’more";
 pub const HOMEPAGE: &str = "https://makesmores.com";
-/// S’more OpenWork scheme and channel app IDs.
+/// S’more Camp scheme and channel app IDs.
 pub const OPENCODE_SCHEME: &str = "openwork";
 pub const STABLE_ID: &str = "com.makesmores.openwork";
 pub const DEV_ID: &str = "com.makesmores.openwork.dev";
@@ -38,9 +38,9 @@ pub fn side_by_side(channel: Option<&str>) -> Option<&'static str> {
 /// The name a build of `channel` shows when its title isn't set.
 pub fn default_name(channel: Option<&str>) -> &'static str {
     match side_by_side(channel) {
-        Some("stable") => "S’more OpenWork",
-        Some(_) => "S’more OpenWork Beta",
-        None => "S’more OpenWork Dev",
+        Some("stable") => "S’more Camp",
+        Some(_) => "S’more Camp Beta",
+        None => "S’more Camp Dev",
     }
 }
 

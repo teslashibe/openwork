@@ -200,7 +200,7 @@ fn validate_location(
                 && (!installed_root(p).is_some_and(|dir| same_path(&dir, root))
                     || !ru::has_receipt(pspec, root))
             {
-                return Err("Choose an empty folder or your registered OpenWork installation".into());
+                return Err("Choose an empty folder or your registered S’more Camp installation".into());
             }
             Ok(())
         }

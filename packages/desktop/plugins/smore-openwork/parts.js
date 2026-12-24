@@ -103,6 +103,14 @@ function flameWordmark() {
     ]);
 }
 
+// Left padding for a full-window header that opens with the wordmark. macOS draws its window
+// buttons over that corner: three 14 pt buttons on a 23 pt pitch from x = 20
+// (`Titlebar::traffic_lights(20, 25)`), so they end 80 pt in. The design's 24 pt padding
+// (`Desktop.dc.html` `.oc-splash-top`) starts after them there, and from the edge elsewhere.
+function wordmarkInset(platform) {
+    return platform === "macos" ? 80 + 24 : 24;
+}
+
 function section(title, children) {
     return ui.col({ w: "full", gap: 8 }, [
         title ? ui.text(title, SECTION_STYLE) : null,
@@ -222,6 +230,7 @@ module.exports = {
     flameTile,
     iconTile,
     flameWordmark,
+    wordmarkInset,
     section,
     listCard,
     listRow,

@@ -1,6 +1,6 @@
 #:schema ../plugin.schema.json
 id = "smore-openwork"
-name = "S’more OpenWork"
+name = "S’more Camp"
 version = "0.0.4"
 contract = "1.22"
 description = "The theme, the welcome screen, set-up, the S’more account and the S’more cloud link"

@@ -133,7 +133,7 @@ pub struct NavigationSettings {
     pub running_at_bottom: bool,
 }
 
-/// OpenWork starts with the Sidebar grouped by status, newest first within each group.
+/// Camp starts with the Sidebar grouped by status, newest first within each group.
 impl Default for NavigationSettings {
     fn default() -> Self {
         Self {

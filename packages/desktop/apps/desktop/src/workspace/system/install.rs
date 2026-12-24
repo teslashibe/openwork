@@ -374,7 +374,7 @@ fn check_root(root: &Path) -> Result<(), String> {
         return Err(format!("it has no {}", win_install::EXE));
     }
     if !win_install::has_receipt(root) {
-        return Err("it has no matching OpenWork installation receipt".into());
+        return Err("it has no matching S’more Camp installation receipt".into());
     }
     Ok(())
 }

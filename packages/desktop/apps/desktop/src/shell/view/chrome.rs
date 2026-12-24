@@ -13,7 +13,7 @@
 
 use std::cell::Cell;
 
-use rune::{ChromeInsets, Color, Titlebar};
+use rune::{ChromeInsets, Color, El, Titlebar, el};
 
 use crate::layout_state::TabLayout;
 
@@ -192,6 +192,18 @@ pub(crate) fn set_top_slot_h(h: f32) {
         next.top_slot_h = if h.is_finite() && h > 0.0 { h } else { 0.0 };
         c.set(next);
     });
+}
+
+/// The top band of a page with no titlebar row of its own (a plugin's whole-window page, the
+/// Connect screen): as tall as S'more's page header (`Desktop.dc.html` `.oc-splash-top`).
+pub const PAGE_DRAG_H: f32 = 64.0;
+
+/// A strip along the window's top edge that moves the window, clear of the window's own buttons
+/// at both physical edges. It stays live while a dialog is open (`modal_exempt`): a whole-window
+/// modal turns every other drag region off, so the window could not be moved until it closed.
+pub fn drag_strip(key: &'static str, h: f32) -> El {
+    let (left, right) = chrome().physical_chrome_insets();
+    el().key(key).pin(Some(left), Some(0.0), Some(right), None).h(h).window_drag_thresholded().modal_exempt(true).unmirrored()
 }
 
 impl WindowChrome {

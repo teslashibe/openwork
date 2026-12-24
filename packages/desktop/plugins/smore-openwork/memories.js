@@ -152,7 +152,7 @@ function create(ctx, changed) {
             }
             return [
                 parts.section(s.source ? names[s.source.source] + " · " + s.source.name : "Memory", [
-                    ui.field({ key: "memory-text", editor, label: "Memory text", placeholder: "What should OpenWork remember?",
+                    ui.field({ key: "memory-text", editor, label: "Memory text", placeholder: "What should Camp remember?",
                         multiline: true, h: 112, w: "full" }),
                     caption(`${length} / 1,200 characters · Keep only the text you need and remove secrets`),
                 ]),
@@ -179,7 +179,7 @@ function create(ctx, changed) {
         const data = s.data;
         const notes = data.notes.slice(s.page * 8, s.page * 8 + 8);
         return [
-            caption("Memories stay on this computer until you enable recall. OpenWork never saves chats as memories automatically"),
+            caption("Memories stay on this computer until you enable recall. Camp never saves chats as memories automatically"),
             s.message ? caption(s.message) : null,
             error,
             row([
@@ -220,7 +220,7 @@ function install(ctx, changed) {
         },
     });
     ctx.AddCommand({
-        id: "manage-memories", title: "S’more OpenWork: Manage memories", section: "general",
+        id: "manage-memories", title: "S’more Camp: Manage memories", section: "general",
         slash: { name: "memories", description: "Add, edit or pause project and personal memories" },
         run() { Layout.OpenSettings("memories"); },
     });

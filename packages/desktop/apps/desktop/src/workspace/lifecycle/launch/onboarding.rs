@@ -159,7 +159,7 @@ fn persist_complete() {
     crate::storage::set_json(SETTINGS_NS, COMPLETE_KEY, &serde_json::Value::Bool(true));
 }
 
-/// Marks first-launch onboarding completed once the S'more OpenWork Set-up dialog finishes Step 4.
+/// Marks first-launch onboarding completed once the S'more Camp Set-up dialog finishes Step 4.
 pub(crate) fn complete_from_plugin() {
     for _ in dispatch(Event::SyncedComplete) {}
     persist_complete();
@@ -336,7 +336,7 @@ pub(crate) fn first_launch(s: &mut App, tx: &mut Tx) {
     }
     let should_trigger = on_empty_home && only_sidecar && crate::flag("--no-plugins");
     if on_empty_home && only_sidecar && !crate::flag("--no-plugins") {
-        // S'more OpenWork's built-in plugin owns the Welcome screen and 4-step Set-up flow;
+        // S'more Camp's built-in plugin owns the Welcome screen and 4-step Set-up flow;
         // reveal immediately and keep `firstLaunchOnboardingComplete = false` until Step 4 finishes.
         crate::view::splash::reveal_now(s, tx);
         return;

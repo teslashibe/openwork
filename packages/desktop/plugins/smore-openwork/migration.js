@@ -255,7 +255,7 @@ elif mode == "clone":
         sys.exit(0)
     print(json.dumps({"ok": True, "path": target}))
 else:
-    target = os.path.join(docs, "OpenWork")
+    target = os.path.join(docs, "Camp")
     os.makedirs(target, exist_ok=True)
     print(json.dumps({"ok": True, "path": target}))
 `;

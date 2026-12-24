@@ -1,4 +1,4 @@
-// All OpenWork config updates share the same lock and atomic replace. Patch only
+// All Camp config updates share the same lock and atomic replace. Patch only
 // the affected JSON values so comments and formatting elsewhere survive.
 const SETUP = `
 import copy, json, os, re, sys, tempfile, stat

@@ -22,12 +22,12 @@ class Callback(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/openwork" or self.headers.get("Host") != host:
             return self.answer(404,"")
-        self.answer(200, """<!doctype html><title>S’more OpenWork</title><p>Checking the return…</p><script>
+        self.answer(200, """<!doctype html><title>S’more Camp</title><p>Checking the return…</p><script>
 const body = location.hash.slice(1);
 history.replaceState(null,"","/openwork");
 fetch("/openwork", {method:"POST",body}).then(r => {
-  document.querySelector("p").textContent = r.ok ? "Return to OpenWork to finish signing in" : "Start again in OpenWork";
-}).catch(() => document.querySelector("p").textContent = "Start again in OpenWork");
+  document.querySelector("p").textContent = r.ok ? "Return to Camp to finish signing in" : "Start again in Camp";
+}).catch(() => document.querySelector("p").textContent = "Start again in Camp");
 </script>""")
     def do_POST(self):
         if self.path != "/openwork" or self.headers.get("Host") != host or self.headers.get("Origin") != "http://"+host:

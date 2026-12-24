@@ -1,4 +1,4 @@
-// S’more OpenWork theme (`DesktopTheme.dc.html`). Mirrors `packages/ui/src/theme/themes/smore.json`,
+// S’more Camp theme (`DesktopTheme.dc.html`). Mirrors `packages/ui/src/theme/themes/smore.json`,
 // which the app resolves at build time: change both together (the JSON is the one the app reads).
 // Light uses the Field Guide Paper/Ink palette; dark uses OpenCode's black (`oc-2`) surfaces with S’more Flame.
 

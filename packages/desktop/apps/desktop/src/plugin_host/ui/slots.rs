@@ -388,6 +388,16 @@ pub fn window_overlay_slots(app: &App, p: &Pal, dims: [f32; 2]) -> Vec<El> {
     crate::plugin_host::runtime::engine::ready(app).map_or_else(Vec::new, |e| (e.window_overlay_slots)(app, p, dims))
 }
 
+/// Window overlays that are whole pages rather than HUDs, as `(plugin, slot)`: S'more's Welcome,
+/// sign-in and sign-up screens. The `ui.*` props give a plugin no way to say so, or to mark a
+/// drag region, so the host names them.
+const PAGE_OVERLAYS: &[(&str, &str)] = &[("smore-openwork", "welcome")];
+
+/// A page overlay covers the titlebar, so the host gives it a top band that moves the window.
+fn page_drag_strip() -> El {
+    crate::shell::view::drag_strip("plugin-page-drag", crate::shell::view::PAGE_DRAG_H)
+}
+
 pub(in crate::plugin_host) fn window_overlay_slots_impl(app: &App, p: &Pal, dims: [f32; 2]) -> Vec<El> {
     let Some(found) = some_slots(app, SlotName::WindowOverlay.as_str()) else { return Vec::new() };
     let plugins = rune::Tracked::untracked(&app.plugins);
@@ -406,9 +416,15 @@ pub(in crate::plugin_host) fn window_overlay_slots_impl(app: &App, p: &Pal, dims
     // to window chrome underneath unless the plugin's own child takes input.
     let layer = |i: usize, id: &str, built: El| {
         let plugin_id = plugins.list[i].manifest.id.as_str();
-        with_stack_key_parts(&["plugin-window-overlay-", plugin_id, "-", id], |k| el().key(k))
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .child(built)
+        let layer = with_stack_key_parts(&["plugin-window-overlay-", plugin_id, "-", id], |k| el().key(k))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+        if PAGE_OVERLAYS.contains(&(plugin_id, id)) {
+            // A page hides the shell, so the shell is out of reach while it shows: a press on the
+            // page's empty areas stops there, and Tab stays among the page's own controls.
+            layer.modal_trap().child(page_drag_strip()).child(built)
+        } else {
+            layer.child(built)
+        }
     };
     let pairs = render_ordered_pairs(app, p, found, |id| format!("slot:window.overlay:{id}"), ph, props, layer);
     pairs.into_iter().map(|(_, built)| built).collect()

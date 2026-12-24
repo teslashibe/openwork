@@ -310,7 +310,7 @@
   "desktop.menu.zoomOut": "Zoom Out",
   "desktop.microphoneUsage": "OpenCode uses your microphone for voice calls and lets websites you allow in the browser pane use it.",
   "desktop.networkVolumesUsage": "OpenCode uses files on network volumes for projects you open and commands you run there.",
-  "desktop.onboarding.defaultProject": "OpenWork",
+  "desktop.onboarding.defaultProject": "Camp",
   "desktop.picker.error.notSelected": "File was not selected by the picker",
   "desktop.picker.error.sizeLimit": "Selected attachments exceed the {{limit}} MB limit",
   "desktop.recovery.action.exportLogs": "Export Logs",

@@ -110,7 +110,7 @@ fn smore_draft_hero(s: &App, p: &Pal) -> El {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .filter(|n| !n.is_empty())
-                .unwrap_or("OpenWork")
+                .unwrap_or("Camp")
                 .to_owned()
         })
         .or_else(|| {
@@ -125,7 +125,7 @@ fn smore_draft_hero(s: &App, p: &Pal) -> El {
                 })
                 .flatten()
         })
-        .unwrap_or_else(|| "OpenWork".to_owned());
+        .unwrap_or_else(|| "Camp".to_owned());
     let flame_color = rune::color::hex("#FF6A2B").unwrap_or(p.bg_accent);
     let flame = rune::icon(&SMORE_FLAME, 32.0).color(flame_color).key("smore-draft-flame");
     col()

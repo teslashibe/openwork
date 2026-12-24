@@ -65,7 +65,8 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # Squirrel.framework ShipIt relaunch shim for the one-time Electron -> Rune cutover.
 case "$OPENCODE_RUNE_BUILD_CHANNEL" in
   stable)
-    PRODUCT_NAME="S'more OpenWork"
+    PRODUCT_NAME="S'more Camp"
+    BUNDLE_NAME="S'more OpenWork"
     DEFAULT_EXE_NAME=OpenWork
     DEFAULT_BUNDLE_ID=com.makesmores.openwork
     DEFAULT_URL_SCHEME=openwork
@@ -74,7 +75,8 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   dev)
-    PRODUCT_NAME="S'more OpenWork Dev"
+    PRODUCT_NAME="S'more Camp Dev"
+    BUNDLE_NAME="S'more OpenWork Dev"
     DEFAULT_EXE_NAME="OpenWork Dev"
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.dev
     DEFAULT_URL_SCHEME=openwork
@@ -83,7 +85,8 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   beta)
-    PRODUCT_NAME="S'more OpenWork Beta"
+    PRODUCT_NAME="S'more Camp Beta"
+    BUNDLE_NAME="S'more OpenWork Beta"
     DEFAULT_EXE_NAME=opencode-desktop
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.beta
     DEFAULT_URL_SCHEME=openwork-beta
@@ -92,7 +95,8 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   *)
-    PRODUCT_NAME="S'more OpenWork Dev"
+    PRODUCT_NAME="S'more Camp Dev"
+    BUNDLE_NAME="S'more OpenWork Dev"
     DEFAULT_EXE_NAME=opencode-desktop
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.local
     DEFAULT_URL_SCHEME=openwork-local
@@ -102,7 +106,11 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     ;;
 esac
 DEFAULT_ICON=$ICON_DIR/icon.icns
-APP_NAME=${OPENCODE_RUNE_APP_NAME:-$PRODUCT_NAME}
+# PRODUCT_NAME is what people read (menu bar, About, permission prompts). BUNDLE_NAME is the
+# .app's file name: it keeps the name earlier releases shipped under, so an installed copy
+# updates in place and the download links stay valid. OPENCODE_RUNE_APP_NAME sets both.
+APP_NAME=${OPENCODE_RUNE_APP_NAME:-$BUNDLE_NAME}
+DISPLAY_NAME=${OPENCODE_RUNE_APP_NAME:-$PRODUCT_NAME}
 EXE_NAME=${OPENCODE_RUNE_EXECUTABLE:-$DEFAULT_EXE_NAME}
 BUNDLE_ID=${OPENCODE_RUNE_BUNDLE_ID:-$DEFAULT_BUNDLE_ID}
 ICON_PATH=${OPENCODE_RUNE_ICON:-$DEFAULT_ICON}
@@ -715,7 +723,7 @@ if [ -d "$ROOT/../../bundled" ]; then
   cp -R "$ROOT/../../bundled" "$APP/Contents/Resources/openwork-bundled"
 fi
 
-ESC_NAME=$(xml_escape "$APP_NAME")
+ESC_NAME=$(xml_escape "$DISPLAY_NAME")
 ESC_PRODUCT=$(xml_escape "$PRODUCT_NAME")
 ESC_EXE=$(xml_escape "$EXE_NAME")
 ESC_ID=$(xml_escape "$BUNDLE_ID")
