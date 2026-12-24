@@ -37,6 +37,9 @@ use crate::App;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "updater_progress.rs"]
 mod progress;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "update_notice.rs"]
+mod notice;
 
 #[cfg(target_arch = "wasm32")]
 #[path = "web_updater.rs"]
@@ -648,70 +651,8 @@ pub fn init() {
     });
 }
 
-/// Explicit per-window state machine tracking which externally-installed version has already
-/// woken this window, so the 10-minute background re-check (`Installed -> Checking -> Installed`
-/// for the same version) does not re-wake a dormant `updater` VM and repeat the toast, while a
-/// newer `Installed` version or any pill-visible phase wakes it immediately.
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-enum InstalledNoticeState {
-    #[default]
-    None,
-    Announced { version: String },
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-enum InstalledNoticeEvent<'a> {
-    StateChanged(Option<&'a UpdaterState>),
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InstalledNoticeEffect {
-    None,
-    Wake,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn step_installed_notice(
-    state: &mut InstalledNoticeState,
-    event: InstalledNoticeEvent<'_>,
-) -> InstalledNoticeEffect {
-    let InstalledNoticeEvent::StateChanged(Some(st)) = event else {
-        return InstalledNoticeEffect::None;
-    };
-    match st.phase {
-        UpdaterPhase::Ready | UpdaterPhase::DownloadRequired | UpdaterPhase::Installing => {
-            if matches!(state, InstalledNoticeState::Announced { version } if st.version.as_deref() != Some(version.as_str())) {
-                *state = InstalledNoticeState::None;
-            }
-            InstalledNoticeEffect::Wake
-        }
-        UpdaterPhase::Installed => {
-            let Some(v) = st.version.as_deref().filter(|v| !v.is_empty()) else {
-                return InstalledNoticeEffect::None;
-            };
-            match state {
-                InstalledNoticeState::Announced { version } if version == v => InstalledNoticeEffect::None,
-                _ => {
-                    *state = InstalledNoticeState::Announced { version: v.to_owned() };
-                    InstalledNoticeEffect::Wake
-                }
-            }
-        }
-        UpdaterPhase::Checking | UpdaterPhase::Idle | UpdaterPhase::Error => InstalledNoticeEffect::None,
-        UpdaterPhase::Disabled | UpdaterPhase::UpToDate | UpdaterPhase::Downloading => {
-            *state = InstalledNoticeState::None;
-            InstalledNoticeEffect::None
-        }
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) static UPDATER: opencode_kernel::Slot<Updater> = opencode_kernel::Slot::new();
-
-#[cfg(not(target_arch = "wasm32"))]
-static UPDATER_NOTICE: opencode_kernel::Slot<InstalledNoticeState> = opencode_kernel::Slot::new();
 
 #[cfg(not(target_arch = "wasm32"))]
 impl UpdaterHost for App {
@@ -740,7 +681,9 @@ impl Feature<App> for UpdaterFeature {
 
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&UPDATER);
-        builder.register_slot(&UPDATER_NOTICE);
+        builder.register_slot(&notice::UPDATER_NOTICE);
+        builder.register_slot(&notice::OFFER);
+        builder.register_slot(&notice::ARRIVAL);
         builder.register_slot(&progress::WATCH);
         builder.schedule(crate::tick::stage::INGEST_LOCAL, "updater.poll", |s, _, tx| {
             sync_auto_check_pref();
@@ -763,6 +706,7 @@ impl Feature<App> for UpdaterFeature {
                     }
                 });
             }
+            let arrived = notice::arrived(s, tx);
             let polled = poll(s, tx);
             if polled != Polled::Unchanged {
                 progress::changed(s, tx);
@@ -770,17 +714,9 @@ impl Feature<App> for UpdaterFeature {
             // Only the view or an answer moves what plugins hear: progress stays with the toast,
             // the pill and Settings › Updates.
             if polled == Polled::Changed {
-                let state = state_record(s);
-                let mut notice = s.kernel.slots.untracked(&UPDATER_NOTICE).clone();
-                let effect = step_installed_notice(&mut notice, InstalledNoticeEvent::StateChanged(state.as_ref()));
-                if notice != *s.kernel.slots.untracked(&UPDATER_NOTICE) {
-                    *s.kernel.slots.get_mut(&UPDATER_NOTICE) = notice;
-                }
-                if effect == InstalledNoticeEffect::Wake {
-                    crate::plugin_host::notify_updater_state_changed(s, tx);
-                }
+                notice::changed(s, tx);
             }
-            polled != Polled::Unchanged
+            arrived || polled != Polled::Unchanged
         });
         builder.schedule(crate::tick::stage::PERSIST_FLUSH, "updater.poll_owed", |s, _, _| {
             poll_owed(s);

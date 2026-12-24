@@ -110,19 +110,13 @@ pub fn motion_log() -> Option<PathBuf> {
     Some(logs()?.join("motion.jsonl"))
 }
 
-/// Where the updater downloads a release and keeps its records: the team bundle's caches on
-/// macOS (`ai.opencode.desktop` on stable, `ai.opencode.desktop.dev` on dev, beta its own), the
-/// app's cache folder elsewhere.
+/// Where the updater downloads a release and keeps its records: the caches of the channel's own
+/// bundle on macOS (`com.makesmores.openwork` on stable, `com.makesmores.openwork.dev` on dev), so
+/// an OpenCode install beside Camp never shares them; the app's cache folder elsewhere.
 pub fn updates() -> Option<PathBuf> {
     let app = app()?;
     #[cfg(target_os = "macos")]
-    let cache = {
-        let bundle = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-            Some("beta") => "anomaly.opencode-rune.beta",
-            _ => opencode_feature_updater::mac::TEAM_BUNDLE_ID,
-        };
-        app.sibling(bundle).cache().join("Updates")
-    };
+    let cache = app.sibling(opencode_feature_updater::mac::TEAM_BUNDLE_ID).cache().join("Updates");
     #[cfg(not(target_os = "macos"))]
     let cache = app.cache().join("Updates");
     Some(cache)

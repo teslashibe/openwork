@@ -28,6 +28,7 @@ const KEY_STAGED_BUNDLE: &str = "rune.stagedBundle";
 const KEY_INSTALLED_BUNDLE: &str = "rune.installedBundle";
 const KEY_INSTALLED_RELEASE: &str = "rune.installedRelease";
 const KEY_FAILED_APPLY: &str = "rune.failedApply";
+const KEY_LAST_RUN_VERSION: &str = "rune.lastRunVersion";
 const FAILED_APPLY_FILE: &str = "failed-apply.json";
 const FAILED_APPLY_CORRUPT_FILE: &str = "failed-apply.json.corrupt";
 /// Caps diagnostic reads of `failed-apply.json` (normal records are ~150 bytes).
@@ -231,6 +232,41 @@ pub(crate) struct OpenCodeUpdateStore;
 
 fn read_non_null(key: &str) -> Option<Value> {
     opencode_platform::storage::read_json(NAMESPACE, key).filter(|v| !v.is_null())
+}
+
+/// How the running version stands to the one noted as the last to run in this profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStanding {
+    /// No version is noted: a profile no updater has started in.
+    Unnoted,
+    /// It is the version that last ran.
+    Same,
+    /// It is a later release than the one that last ran.
+    Later,
+    /// It is another version that is not later: an older copy put back, or one of the two is
+    /// not semver.
+    Other,
+}
+
+/// Compares `running` with the version noted as the last to run in this profile, which is what
+/// lets the host say once that the app was updated. Read it once the storage is ready.
+pub fn run_standing(running: &str) -> RunStanding {
+    let noted = read_non_null(KEY_LAST_RUN_VERSION);
+    let Some(last) = noted.as_ref().and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) else {
+        return RunStanding::Unnoted;
+    };
+    if last == running {
+        return RunStanding::Same;
+    }
+    match rune_update::feed::compare_semver(running, last) {
+        Some(std::cmp::Ordering::Greater) => RunStanding::Later,
+        _ => RunStanding::Other,
+    }
+}
+
+/// Notes `version` as the one that last ran in this profile.
+pub fn record_run_version(version: &str) {
+    sync_key(KEY_LAST_RUN_VERSION, Some(Value::String(version.to_owned())));
 }
 
 fn parse_installed_release(val: Value) -> Option<InstalledRelease> {

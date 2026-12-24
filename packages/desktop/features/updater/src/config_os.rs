@@ -21,7 +21,8 @@ use crate::config::PREWARM_DATA_FILES;
 use crate::config::debug_feed;
 #[cfg(target_os = "macos")]
 use crate::config::{
-    EXCLUDED_SIBLING_BINARIES, GUI_EXE_NAMES, LEGACY_ENV_PREFIX, debug_skip_gatekeeper,
+    EXCLUDED_SIBLING_BINARIES, GUI_EXE_NAMES, LEGACY_ENV_PREFIX, MAC_REQUIRE_NOTARIZED,
+    debug_skip_gatekeeper,
 };
 use crate::config::{
     OpenCodeUpdateHooks, active_service_url, build_feed, build_updater_config,
@@ -334,9 +335,9 @@ pub(crate) fn make_platform() -> Option<Arc<dyn Platform>> {
                 let skip_gk = debug_skip_gatekeeper() && is_loopback_http(&service);
                 let mac_cfg = rune_update::macos::MacUpdateConfig {
                     warm: mac_warm_config(),
-                    legacy_stage_slug: Some("OpenCode-Rune".to_owned()),
+                    legacy_stage_slug: None,
                     skip_gatekeeper: skip_gk,
-                    require_gatekeeper: Some(!skip_gk),
+                    require_gatekeeper: Some(MAC_REQUIRE_NOTARIZED && !skip_gk),
                     auto_install_env: Some("OPENCODE_RUNE_AUTO_INSTALL_ON_READY".to_owned()),
                     allow_any_bundle_id: false,
                     allowed_bundle_ids: Vec::new(),

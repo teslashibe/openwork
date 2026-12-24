@@ -228,8 +228,8 @@ impl HostGate {
 }
 
 fn eval_host_gate(decision: Decision) -> HostGate {
-    // S’more Camp's Windows and Linux builds are installed by hand: OpenCode's update feed would
-    // replace them with OpenCode.
+    // S’more Camp's Windows and Linux builds are installed by hand: Camp's update feed lists
+    // Mac builds only, and the Windows trust policy still names OpenCode's publisher.
     if cfg!(any(windows, target_os = "linux")) && option_env!("OPENCODE_RUNE_BUNDLE_ID") == Some("com.makesmores.openwork") {
         return HostGate::Manual;
     }

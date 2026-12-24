@@ -1,5 +1,5 @@
-//! OpenCode-specific `rune_update` configuration: dual-protocol `AnomalyFeed`
-//! (`anoma.ly/release` and `opencode.ai/update`), trust policies, and host hooks.
+//! Camp's `rune_update` configuration: a `StaticJsonFeed` on Camp's own manifest, the trust
+//! policy for Camp's signing team, and host hooks.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,27 +8,49 @@ use rune_update::config::{
     DEFAULT_CHECK_INTERVAL, DEFAULT_INITIAL_DELAY, DEFAULT_MANIFEST_TIMEOUT,
     UpdaterConfig as RuneUpdaterConfig,
 };
-const DEFAULT_SERVICE_URL: &str = "https://opencode.ai/update";
-use rune_update::feed::{AnomalyFeed, AnomalyProtocol, Feed, allowed_update_url, is_loopback_http};
+use rune_update::feed::{Feed, StaticJsonFeed, allowed_update_url, is_loopback_http};
 use rune_update::hooks::{ExternalOpen, ProfileLease, UpdateHooks};
 use rune_update::model::BuildChannel;
-use rune_update::trust::{MacTeamPolicy, SignatureMode, TrustPolicy, WindowsPublisherPolicy};
+use rune_update::trust::{
+    MacCertificate, MacTeamPolicy, SignatureMode, TrustPolicy, WindowsPublisherPolicy,
+};
 
 #[cfg(target_os = "linux")]
 use crate::config_os::{linux_package_name, linux_wm_class};
 
-/// Channel bundle IDs eligible for macOS team updates (`packages/desktop/src/main/identity.ts`).
-pub const TEAM_BUNDLE_ID: &str = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-    Some(ch) if matches!(ch.as_bytes(), b"stable") => "ai.opencode.desktop",
-    Some(ch) if matches!(ch.as_bytes(), b"beta") => "anomaly.opencode-rune.beta",
-    _ => "ai.opencode.desktop.dev",
+/// Where Camp's update manifests are published: one `update-<channel>.json` per feed channel
+/// (`rune_update`'s `schema: 1`, written by `apps/desktop/scripts/openwork-package.sh`). A release
+/// asset's URL is relative to its manifest or an absolute `https://` one.
+const FEED_BASE: &str = "https://makesmores.com/downloads/openwork";
+/// The `app` and `artifact` a manifest must name, so another product's manifest is refused.
+const FEED_APP: &str = "smore-camp";
+const FEED_ARTIFACT: &str = "desktop";
+
+/// The bundle ID a Mac build of this channel carries (`apps/desktop/scripts/build-app.sh`): the
+/// updater runs only inside that bundle and installs only a release that carries it.
+pub const TEAM_BUNDLE_ID: &str = match option_env!("OPENCODE_RUNE_BUNDLE_ID") {
+    Some(id) if !id.is_empty() => id,
+    _ => match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
+        Some(ch) if matches!(ch.as_bytes(), b"stable") => "com.makesmores.openwork",
+        Some(ch) if matches!(ch.as_bytes(), b"dev") => "com.makesmores.openwork.dev",
+        Some(ch) if matches!(ch.as_bytes(), b"beta") => "com.makesmores.openwork.beta",
+        _ => "com.makesmores.openwork.local",
+    },
 };
 
-const MAC_SIGNING_TEAM: &str = "5NZ4Q7NXJ4";
+/// The Apple team that signs Camp's Mac builds.
+const MAC_SIGNING_TEAM: &str = "4DA2SHVCTJ";
+/// Whether a release must also pass Gatekeeper (Developer ID signed and notarized) before it is
+/// installed. Camp's previews carry an Apple Development signature and no notarization ticket,
+/// so Gatekeeper refuses every one of them: turn this on in the first notarized release.
+#[cfg(target_os = "macos")]
+pub(crate) const MAC_REQUIRE_NOTARIZED: bool = false;
 pub(crate) const LEGACY_ENV_PREFIX: &str = "OPENCODE_UPDATE";
 const HELPER_PREFIX: &str = "opencode-update-helper-";
 
 pub(crate) const GUI_EXE_NAMES: &[&str] = &[
+    "OpenWork",
+    "OpenWork Dev",
     "OpenCode",
     "OpenCode Dev",
     "opencode-desktop",
@@ -163,29 +185,9 @@ pub(crate) fn is_nix_install() -> bool {
     }
 }
 
+/// The manifest this build checks: Camp's for its feed channel, or a debug build's override.
 pub(crate) fn active_service_url() -> String {
-    debug_feed().unwrap_or_else(|| DEFAULT_SERVICE_URL.to_owned())
-}
-
-fn is_unified_service(service_base: &str) -> bool {
-    let Some((_, rest)) = service_base.split_once("://") else {
-        return false;
-    };
-    let without_qf = rest.split(['?', '#']).next().unwrap_or_default();
-    let (authority, path) = match without_qf.find('/') {
-        Some(idx) => (&without_qf[..idx], &without_qf[idx..]),
-        None => (without_qf, ""),
-    };
-    let host = authority
-        .strip_prefix('[')
-        .and_then(|s| s.split_once(']').map(|(h, _)| h))
-        .unwrap_or_else(|| authority.split(':').next().unwrap_or_default());
-    let is_opencode_host = host.eq_ignore_ascii_case("opencode.ai")
-        || (host.len() > ".opencode.ai".len()
-            && host.as_bytes()[host.len() - ".opencode.ai".len()..]
-                .eq_ignore_ascii_case(b".opencode.ai"));
-    let trimmed_path = path.trim_end_matches('/');
-    is_opencode_host || trimmed_path.ends_with("/update") || trimmed_path.ends_with("/api")
+    debug_feed().unwrap_or_else(|| format!("{FEED_BASE}/update-{}.json", feed_channel()))
 }
 
 fn effective_build_channel() -> &'static str {
@@ -199,19 +201,12 @@ fn effective_build_channel() -> &'static str {
     }
 }
 
-pub(crate) fn feed_channel_for(service_base: &str, build_channel: &str) -> String {
-    match (is_unified_service(service_base), build_channel) {
-        (_, "stable") => "stable".to_owned(),
-        (true, "beta") => "beta".to_owned(),
-        _ => "dev".to_owned(),
-    }
-}
-
-fn wire_channel_for<'a>(service_base: &str, feed_channel: &'a str) -> &'a str {
-    if is_unified_service(service_base) && feed_channel == "stable" {
-        "latest"
-    } else {
-        feed_channel
+/// The feed channel a build follows: its own on `stable` and `beta`, `dev` on every other.
+fn feed_channel() -> &'static str {
+    match effective_build_channel() {
+        "stable" => "stable",
+        "beta" => "beta",
+        _ => "dev",
     }
 }
 
@@ -253,16 +248,13 @@ fn bundle_id_for_os() -> String {
     }
 }
 
-/// Builds OpenCode's `rune_update::config::UpdaterConfig`.
+/// Builds Camp's `rune_update::config::UpdaterConfig`.
 pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
     let service = active_service_url();
     let build_ch = BuildChannel::parse(crate::build_channel());
-    let feed_ch = feed_channel_for(&service, effective_build_channel());
+    let feed_ch = feed_channel();
     let version = crate::build_version();
-    let user_agent = format!(
-        "opencode/{}/{version}/desktop",
-        wire_channel_for(&service, &feed_ch)
-    );
+    let user_agent = format!("{FEED_APP}/{feed_ch}/{version}/desktop");
     let loopback_debug = cfg!(debug_assertions) && is_loopback_http(&service);
 
     let mut cfg = RuneUpdaterConfig::new(crate::build_info().product_name, version)
@@ -272,7 +264,7 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
         .with_user_agent(user_agent)
         .with_manifest_timeout(manifest_timeout());
 
-    cfg.app_slug = "opencode-rune".to_owned();
+    cfg.app_slug = FEED_APP.to_owned();
     cfg.bundle_id = bundle_id_for_os();
     cfg.initial_delay = initial_delay();
     cfg.check_interval = DEFAULT_CHECK_INTERVAL;
@@ -299,19 +291,23 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
         cfg.extra_warm_binaries = vec![format!("share/{}/opencode-cli", linux_package_name())];
     }
 
+    // Any Apple-issued certificate of Camp's team: the Apple Development one the previews are
+    // signed with, and a Developer ID one once builds are notarized, so that move strands no
+    // installed copy.
+    let camp_team = || MacTeamPolicy::with_certificate([MAC_SIGNING_TEAM], MacCertificate::AnyApple);
     let mac_team = {
         #[cfg(target_os = "macos")]
         {
             if loopback_debug && debug_skip_gatekeeper() {
                 MacTeamPolicy::Disabled
             } else {
-                MacTeamPolicy::TeamId(MAC_SIGNING_TEAM.to_owned())
+                camp_team()
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
             let _ = loopback_debug;
-            MacTeamPolicy::TeamId(MAC_SIGNING_TEAM.to_owned())
+            camp_team()
         }
     };
 
@@ -335,8 +331,8 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
         }
     };
 
-    // Keep Ed25519 verification disabled until Anomaly embeds a real verifying public key so
-    // enabling manifest signing server-side never bricks installed clients.
+    // Manifests are unsigned: HTTPS, the manifest's SHA-256 and the signing team vouch for a
+    // release. Embed a verifying key here before signing manifests, or installed copies refuse them.
     cfg.trust = TrustPolicy {
         ed25519_public_keys: Vec::new(),
         signature_mode: SignatureMode::Disabled,
@@ -347,15 +343,13 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
     cfg
 }
 
-pub(crate) fn build_feed(service: &str, feed_channel: &str) -> Arc<dyn Feed> {
-    let unified = is_unified_service(service);
-    let artifact = if unified { "desktop" } else { "desktop-rune" };
-    let protocol = if unified {
-        AnomalyProtocol::UnifiedApi
-    } else {
-        AnomalyProtocol::Auto
-    };
-    Arc::new(AnomalyFeed::new(service, "opencode", artifact, feed_channel).with_protocol(protocol))
+/// The feed for `manifest_url`, which must name Camp and `feed_channel`.
+pub(crate) fn build_feed(manifest_url: &str, feed_channel: &str) -> Arc<dyn Feed> {
+    Arc::new(StaticJsonFeed::new(manifest_url).with_expected_identity(
+        FEED_APP,
+        FEED_ARTIFACT,
+        feed_channel,
+    ))
 }
 
 /// Parses a raw `rune-update` apply-failure string (`"Could not install <ver>: <why>"` on

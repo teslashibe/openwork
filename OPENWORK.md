@@ -77,7 +77,7 @@ Camp ships as an AppImage because it installs nothing system-wide. OpenCode’s 
 
 Review `openwork-linux-x64` and `linux-run-record` together. [`capture.sh`](.github/openwork/capture.sh) starts the packed app on a virtual screen, saves a picture of each set-up screen and of a first start, and fails if the welcome screen does not come up or the bundled skills were not set up. The workflow has read-only repository access. Publishing is a separate step.
 
-On an X11 desktop the app needs the `libxkbcommon-x11-0` package and names it at start if it is missing. The Linux preview has no updater: OpenCode’s update feed would replace it with OpenCode. To update, replace the AppImage with a newer one. The in-app browser and document viewer download OpenCode’s engines, which are unsigned on Linux, so `linux.sh` pins their SHA-256 values. After syncing with upstream, print new ones from `packages/desktop` with `OPENCODE_CHANNEL=latest bash ../../.github/release/engine-feed.sh --resolve-linux-pins x64`.
+On an X11 desktop the app needs the `libxkbcommon-x11-0` package and names it at start if it is missing. The Linux preview has no updater: Camp’s update feed lists macOS builds only. To update, replace the AppImage with a newer one. The in-app browser and document viewer download OpenCode’s engines, which are unsigned on Linux, so `linux.sh` pins their SHA-256 values. After syncing with upstream, print new ones from `packages/desktop` with `OPENCODE_CHANNEL=latest bash ../../.github/release/engine-feed.sh --resolve-linux-pins x64`.
 
 ## Building the macOS app
 
@@ -98,7 +98,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist/rc9
 
 ## Signing and packaging a release
 
-`build-app.sh` leaves the app ad-hoc signed. An ad-hoc signature changes with every build, so macOS treats each release as a new app and asks again for Keychain and privacy access. `openwork-package.sh` signs every release with one fixed identity, then writes the `.dmg`, the `.zip` and `SHA256SUMS.txt`:
+`build-app.sh` leaves the app ad-hoc signed. An ad-hoc signature changes with every build, so macOS treats each release as a new app and asks again for Keychain and privacy access. `openwork-package.sh` signs every release with one fixed identity, then writes the `.dmg`, the `.zip`, `SHA256SUMS.txt` and the update manifest `update-stable.json`:
 
 ```bash
 cd packages/desktop
@@ -116,9 +116,17 @@ cd packages/desktop
 bun run perf/pre-release.ts --base "$BASE" --head "$HEAD_BUILD" --thorough
 ```
 
-### Updating from 0.0.3
+### Updates on macOS
 
-Quit the app, open the new Mac disk image and drag S’more Camp into Applications. Releases before 0.0.5 were named S’more Camp, so delete that app once the new one is in place. Keep the existing profile. The upstream Mac updater expects `ai.opencode.desktop` and skips Camp’s `com.makesmores.openwork` bundle. The [download page](https://makesmores.com/camp/) lists the current public version.
+Camp checks for a newer release 10 seconds after launch and every 10 minutes after that. It reads `https://makesmores.com/downloads/openwork/update-stable.json` and compares versions by semver, so `0.0.5` is newer than `0.0.5-rc.1`. It downloads the `.zip` the manifest names and checks its size and SHA-256. The unpacked app must carry Camp’s bundle ID and a valid signature from team `4DA2SHVCTJ`, made with an Apple Development or a Developer ID certificate. The Gatekeeper check is off while builds are not notarized (`MAC_REQUIRE_NOTARIZED` in `packages/desktop/features/updater/src/config.rs`).
+
+When the download has passed those checks, Camp shows an **Update Ready** toast with **Restart Now** and **Later**. Restart Now swaps the app in place and reopens it. Later closes the toast and keeps the download, and the next launch offers it again without downloading twice. With **Install updates on quit** turned on in Settings, the swap happens at the next quit. The first launch of a version newer than the one that last ran in the profile shows **Updated to** and the version number.
+
+To publish an update, upload the `.zip` first and `update-stable.json` last, both to `https://makesmores.com/downloads/openwork/`. Set `OPENWORK_UPDATE_BASE_URL` when packaging if the `.zip` and `.dmg` are served from another folder. Sign every release with the same team, because an installed copy refuses a build signed by another one. Windows still updates by installer, and Linux by replacing the AppImage.
+
+### Updating from 0.0.5-rc.1 or earlier
+
+These builds do not update themselves. Quit the app, open the new Mac disk image and drag S’more Camp into Applications. Releases before 0.0.5 were named S’more OpenWork, so delete that app once the new one is in place. Keep the existing profile. The [download page](https://makesmores.com/camp/) lists the current public version.
 
 ## Signing in to S’more
 
