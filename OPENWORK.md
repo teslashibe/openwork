@@ -1,6 +1,6 @@
 # S’more Camp
 
-S’more Camp adds a setup guide, the Field Guide theme and team tools to OpenCode for macOS and Windows (`anomalyco/opencode` `v2.6.6`)
+S’more Camp adds a setup guide, the Field Guide theme and team tools to OpenCode for macOS, Windows and Linux (`anomalyco/opencode` `v2.6.6`)
 
 The desktop app is free. Select **No sign in** to use it without a S’more account. You can connect your own provider or choose **Set up later**. S’more cloud plans and model credits are optional.
 
@@ -26,7 +26,7 @@ Camp never turns a conversation into a saved memory automatically. **Save archiv
 <details>
 <summary>Storage, import locations and optional MCP access</summary>
 
-The Mac app needs Python 3. The Windows installer includes Python 3.13.17. Camp looks for Markdown files under `~/.claude/projects/*/memory/`, `~/.codex/memories/` and `~/.config/opencode/memories/`. Each file opens separately for review. The preview accepts UTF-8 files up to 64 KiB.
+The Mac and Linux apps need Python 3. The Windows installer includes Python 3.13.17. Camp looks for Markdown files under `~/.claude/projects/*/memory/`, `~/.codex/memories/` and `~/.config/opencode/memories/`. Each file opens separately for review. The preview accepts UTF-8 files up to 64 KiB.
 
 On first save, Camp adds a read-only context plugin at `plugins/smore-openwork-memory/` inside your OpenCode configuration directory. OpenCode clients using that directory share the same recall settings. The default directory is `~/.config/opencode`. The app respects `OPENCODE_CONFIG_DIR` and `XDG_CONFIG_HOME`. It stores up to 100 notes in `.openwork-memory.json`, a local, unencrypted file with owner-only permissions. You can enable up to five personal notes and eight per project.
 
@@ -68,6 +68,16 @@ Use the fork’s [Windows workflow](.github/workflows/openwork-windows.yml) on a
 Review `openwork-windows-x64` and `windows-install-record` together. Compare the installer checksum with `SHA256SUMS.txt` and check the installed files, setup screens, OpenCode registration, memory permissions, reinstall and removal before publishing. The workflow has read-only repository access. Publishing is a separate step.
 
 The preview uses `com.makesmores.openwork` and `openwork://`. It installs by default in `%LOCALAPPDATA%\Programs\com.makesmores.openwork`. Keep work files elsewhere because setup replaces that directory. To update, quit Camp and run the new installer from the [download page](https://makesmores.com/camp/). To uninstall, open **Settings → Apps → Installed apps** and select **S’more Camp**. Sign out first if you used a S’more account.
+
+## Building the Linux preview
+
+Use the fork’s [Linux workflow](.github/workflows/openwork-linux.yml) on a clean Ubuntu 24.04 x64 runner, by hand or by pushing to `linux-preview`. It builds the app against glibc 2.31 with `release-thin`, then [`linux.sh`](.github/openwork/linux.sh) packs it with the OpenCode CLI and `bundled/` as `Smore-Camp-<version>-linux-x64.AppImage`. The script checks the CLI and the AppImage runtime against pinned SHA-256 values. The same script builds an arm64 AppImage on an arm64 machine.
+
+Camp ships as an AppImage because it installs nothing system-wide. OpenCode’s `.deb` and `.rpm` own the `opencode` package name and `/usr/bin/opencode`, so a Camp package with those names would replace OpenCode. Inside the AppImage the executable is `smore-camp`, and the CLI and Camp’s bundled files are under `usr/share/smore-camp`.
+
+Review `openwork-linux-x64` and `linux-run-record` together. [`capture.sh`](.github/openwork/capture.sh) starts the packed app on a virtual screen, saves a picture of each set-up screen and of a first start, and fails if the welcome screen does not come up or the bundled skills were not set up. The workflow has read-only repository access. Publishing is a separate step.
+
+On an X11 desktop the app needs the `libxkbcommon-x11-0` package and names it at start if it is missing. The Linux preview has no updater: OpenCode’s update feed would replace it with OpenCode. To update, replace the AppImage with a newer one. The in-app browser and document viewer download OpenCode’s engines, which are unsigned on Linux, so `linux.sh` pins their SHA-256 values. After syncing with upstream, print new ones from `packages/desktop` with `OPENCODE_CHANNEL=latest bash ../../.github/release/engine-feed.sh --resolve-linux-pins x64`.
 
 ## Building the macOS app
 
@@ -125,9 +135,9 @@ The email-code fallback uses these routes:
 
 A successful sign-in returns a restricted bearer token (`smd_…`). Agents stores its hash and lists the device in Security. Sign out there or call `POST /auth/logout` to revoke it before it expires.
 
-The plugin stores the device token through `Secrets` in macOS Keychain or Windows Credential Manager. If that write fails, the plugin keeps its copy in memory. The model gateway uses a separate item, described below. The short-lived token between the email code and the second step stays in memory. The app discards legacy web sessions from 0.0.2 on first read and asks you to sign in again. Accounts that require two-step enrollment finish setup in the browser.
+The plugin stores the device token through `Secrets` in macOS Keychain, Windows Credential Manager or the Linux keyring (Secret Service). If that write fails, the plugin keeps its copy in memory. The model gateway uses a separate item, described below. The short-lived token between the email code and the second step stays in memory. The app discards legacy web sessions from 0.0.2 on first read and asks you to sign in again. Accounts that require two-step enrollment finish setup in the browser.
 
-For local testing, `--openwork-auth-origin http://127.0.0.1:<port>` or `http://localhost:<port>` points sign-in at a loopback server. These sessions skip the production credential. macOS uses a separate gateway service for them. Windows disables gateway sharing for loopback sign-ins. Other origins fall back to production.
+For local testing, `--openwork-auth-origin http://127.0.0.1:<port>` or `http://localhost:<port>` points sign-in at a loopback server. These sessions skip the production credential. macOS uses a separate gateway service for them. Windows and Linux disable gateway sharing for loopback sign-ins. Other origins fall back to production.
 
 ## S’more models and credits
 
@@ -138,7 +148,7 @@ After sign-in the app checks `GET /api/workspaces` for the workspace approved in
 Once you choose a workspace, the app reads `GET /api/billing/models` and `GET /api/models/v1/models`. When models are available, the app sets two entries in the runtime’s global config (`opencode.json` or `opencode.jsonc` under `OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`):
 
 - `providers.smore`: the gateway at `{origin}/api/models/v1`, the header `X-Workspace-ID`, the gateway’s model list with each price turned from credits into US dollars for a million tokens (1,000 credits are $1), and `identity: "smore"`.
-- `identities.smore`: a command the runtime runs to get the bearer token. macOS uses `/usr/bin/security find-generic-password -s smore-openwork.model-gateway -a <name> -w`. Windows uses the absolute path to the installed `opencode-desktop.exe` with `--openwork-model-identity <name>`.
+- `identities.smore`: a command the runtime runs to get the bearer token. macOS uses `/usr/bin/security find-generic-password -s smore-openwork.model-gateway -a <name> -w`. Windows uses the absolute path to the installed `opencode-desktop.exe` with `--openwork-model-identity <name>`. Linux uses the path of the AppImage with the same arguments.
 
 The plugin copies the device token into a second Keychain or Credential Manager item. **Other programs running under your user account can read this copy without a prompt.** Each sign-in uses a new item name because the runtime caches the command’s answer for five minutes. Signing out attempts to remove the shared item and both config entries. Revoke the device in Security if the computer was offline or cleanup failed.
 
