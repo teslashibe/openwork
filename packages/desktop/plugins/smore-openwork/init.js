@@ -69,6 +69,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Secrets = ctx.GetService("Secrets");
     const Models = ctx.GetService("Models");
     const Composer = ctx.GetService("Composer");
+    const Sessions = ctx.GetService("Sessions");
     const Tabs = ctx.GetService("Tabs");
     const Toast = ctx.GetService("Toast");
     const App = ctx.GetService("App");
@@ -231,11 +232,14 @@ module.exports = plugin.defineWindow((ctx) => {
     // Only publish the most recent response when plugins load in quick succession.
     let discovery = null;
     const localModels = {};
+    // The integrations the server last reported a working connection for. Null until it answers.
+    let linkedIds = null;
     async function refreshModels() {
         const request = {};
         discovery = request;
-        const serverConn = await providers.readConnectedServerProvidersAsync(Server);
+        const linked = await providers.readConnectedIntegrationsAsync(Server);
         if (disposed || discovery !== request) return;
+        if (linked) linkedIds = linked;
         const catalog = Models.List();
         const connected = {};
         const discovered = {};
@@ -243,14 +247,42 @@ module.exports = plugin.defineWindow((ctx) => {
             const local = a.key === "lm" || a.key === "ollama";
             const ids = catalog.filter((m) => m.providerId === a.serverId && m.modelId &&
                 (!local || (localModels[a.key] || []).includes(m.modelId))).map((m) => m.modelId);
-            connected[a.key] = Boolean(ids.length && (local || serverConn[a.key]));
+            connected[a.key] = Boolean(ids.length && (local || (linked || []).includes(a.serverId)));
             discovered[a.key] = connected[a.key] ? ids : [];
         }
         const prev = readOnboarding();
         if (JSON.stringify(prev.connected) !== JSON.stringify(connected) || JSON.stringify(prev.discovered) !== JSON.stringify(discovered)) {
             updateOnboarding({ connected, discovered });
         }
+        startOnUsableModel();
         return connected;
+    }
+
+    // The model a new session can run on: the composer's own when it is free or its provider is
+    // connected, else a free one.
+    function usableModel() {
+        const catalog = Models.List();
+        const connected = readOnboarding().connected || {};
+        const chosen = Composer.Model();
+        const current = chosen && catalog.find((m) => m.providerId === chosen.providerId && m.modelId === chosen.modelId);
+        if (current && (current.free || (linkedIds || []).includes(current.providerId) ||
+            providers.ALL_ACCOUNTS.some((a) => a.serverId === current.providerId && connected[a.key]))) {
+            return chosen;
+        }
+        const free = catalog.find((m) => m.free);
+        return free ? { providerId: free.providerId, modelId: free.modelId } : null;
+    }
+
+    // The host starts a new profile on the newest model of any provider the config names, which
+    // can be one that needs an account. Once per profile the new-session composer moves to a model
+    // that runs. `Composer.SetModel` records the pick, so later sessions start on it until the
+    // user picks another. An open session is left alone: setting its model also resets its agent.
+    function startOnUsableModel() {
+        if (readOnboarding().modelChecked || !linkedIds || Sessions.Routed() || !Composer.Active() || !Composer.Model()) return;
+        const usable = usableModel();
+        if (!usable) return;
+        Composer.SetModel(usable.providerId, usable.modelId, usable.variant || null);
+        updateOnboarding({ modelChecked: true });
     }
 
     async function refreshLocal() {
@@ -290,6 +322,8 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!forcedScreen) {
         Models.Changed.Connect(refreshModels);
         Server.OnEvent("integration.updated").Connect(refreshModels);
+        Sessions.RoutedChanged.Connect(startOnUsableModel);
+        changed.Connect(startOnUsableModel);
         task.spawn(refreshLocal);
         task.spawn(async () => {
             const result = await providers.seedOpenWorkDefaultsAsync(Process);
@@ -2441,6 +2475,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // The camp team. Its editors are made here, after every editor above, so each keeps its place.
     campSetup.install(ctx, {
+        usableModel,
         campScene,
         readOnboarding,
         forcedScreen,
