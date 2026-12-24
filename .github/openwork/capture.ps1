@@ -87,7 +87,8 @@ const runtime = { RunAsync: async ({args}) => ({
 }) };
 (async () => {
     const scan = await migration.scanMacToolsAsync(runtime);
-    const archive = await migration.importMacToolsAsync(runtime, {ins: true}, ["cx"]);
+    // Everything found starts ticked, so the list names what stays behind: all but Codex's instructions.
+    const archive = await migration.importMacToolsAsync(runtime, ["cc", "oc", "cu", "cx/skills", "cx/tools", "cx/sess"]);
     const workspace = await migration.prepareWorkspaceFolderAsync(runtime, {mode: "new"});
     console.log(JSON.stringify({scan, archive, workspace}));
 })();

@@ -68,6 +68,31 @@ function flameTile() {
     );
 }
 
+// The marks this plugin carries in `icons/`, each drawn from the app's own provider and app icons
+// (`packages/ui/src/assets/icons`). Without a mark the tile shows the letters it is given.
+const MARKS = Object.freeze(["alibaba", "claude", "cursor", "google", "lmstudio", "ollama", "openai", "opencode", "openrouter", "venice"]);
+
+// 28x28 tile with a tool's or an account's own mark, matching `.oc-mark` in Desktop.dc.html.
+function markTile(mark, letters) {
+    if (!MARKS.includes(mark)) return letterTile(letters, true);
+    return ui.frame(
+        {
+            w: 28,
+            h: 28,
+            shrink: false,
+            radius: 6,
+            center: true,
+            fill: "surface-2",
+        },
+        [
+            ui.icon(`smore-openwork:${mark}`, {
+                size: 16,
+                color: "text-strong",
+            }),
+        ],
+    );
+}
+
 // 28x28 icon tile matching `.oc-tile.l` with a stock OpenCode icon inside.
 function iconTile(iconName, darkFill) {
     return ui.frame(
@@ -228,6 +253,7 @@ module.exports = {
     SECTION_STYLE,
     letterTile,
     flameTile,
+    markTile,
     iconTile,
     flameWordmark,
     wordmarkInset,
