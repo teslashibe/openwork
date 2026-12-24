@@ -5,7 +5,7 @@ $out = Join-Path $env:RUNNER_TEMP 'openwork-build'
 $stage = Join-Path $out 'stage'
 $publish = Join-Path $env:RUNNER_TEMP 'publish'
 $version = $env:OPENCODE_RUNE_VERSION
-$stem = "Smore-OpenWork-$version-windows-x64-setup.exe"
+$stem = "Smore-Camp-$version-windows-x64-setup.exe"
 function Download($url, $zip, $digest) {
     Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3
     if ((Get-FileHash -LiteralPath $zip).Hash -ne $digest) { throw "Unexpected digest for $url" }

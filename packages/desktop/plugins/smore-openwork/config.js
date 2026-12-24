@@ -35,6 +35,8 @@ def find_bundled(home):
     for cand in (
         os.path.join(os.path.dirname(exe_dir), "openwork-bundled") if os.name == "nt" else "",
         os.environ.get("SMORE_OPENWORK_BUNDLED_DIR") or "",
+        "/Applications/S'more Camp.app/Contents/Resources/openwork-bundled",
+        os.path.join(home, "Applications", "S'more Camp.app", "Contents", "Resources", "openwork-bundled"),
         "/Applications/S'more OpenWork.app/Contents/Resources/openwork-bundled",
         os.path.join(home, "Applications", "S'more OpenWork.app", "Contents", "Resources", "openwork-bundled"),
     ):

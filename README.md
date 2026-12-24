@@ -1,12 +1,12 @@
-# S’more OpenWork
+# S’more Camp
 
 Run AI coding sessions on your Mac or Windows PC and pick them up on your phone
 
-**[Download for Mac or Windows](https://makesmores.com/openwork/)** · [Release notes](https://github.com/teslashibe/openwork/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
+**[Download for Mac or Windows](https://makesmores.com/camp/)** · [Release notes](https://github.com/teslashibe/openwork/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
-OpenWork is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **No sign in** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
+Camp is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **Get started for free** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
 
-![OpenWork showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
+![Camp showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
 
 *Mac preview 0.0.4 · Screenshots use sample projects and sessions*
 
@@ -17,7 +17,7 @@ Open a project and ask an assistant to reproduce a bug. While it works, start an
 Drag related sessions into a folder. To switch between the sidebar and tabs, press **Shift+Command+B** on Mac or **Ctrl+Shift+B** on Windows.
 
 <p align="center">
-  <img src="docs/openwork/welcome.webp" width="49%" alt="OpenWork’s winter campsite in dark mode with the No sign in button">
+  <img src="docs/openwork/welcome.webp" width="49%" alt="Camp’s winter campsite in dark mode with the Get started for free button">
   <img src="docs/openwork/providers.webp" width="49%" alt="Choosing a model provider during setup in light mode">
 </p>
 
@@ -36,17 +36,17 @@ You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Savi
 
 ## Install on Mac
 
-The [0.0.4-rc.9 preview DMG](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.9-macos-arm64.dmg) and [0.0.3](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) run on Apple silicon Macs with macOS 13 or later. Both use Apple Development signatures and lack notarization. Gatekeeper may block them. Check the [preview checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.9) before installing. To update, quit OpenWork and replace the app in Applications. Memory and setup tools require Python 3.
+The [0.0.5-rc.1 preview DMG](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.1-macos-arm64.dmg) and [0.0.3](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) run on Apple silicon Macs with macOS 13 or later. Both use Apple Development signatures and lack notarization. Gatekeeper may block them. Check the [preview checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.5-rc.1) before installing. To update, quit the app and drag S’more Camp into Applications. Earlier previews were named S’more OpenWork, so delete that app once the new one is in place. Memory and setup tools require Python 3.
 
 ## Install on Windows
 
-The [0.0.4-rc.10 preview installer](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.10-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.10) before running it.
+The [0.0.5-rc.1 preview installer](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.1-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.5-rc.1) before running it.
 
-Setup installs OpenWork for your Windows account and includes Python 3. Keep your projects outside the installation folder. To update, quit OpenWork and run the new installer from the [download page](https://makesmores.com/openwork/). OpenCode and OpenWork can share provider settings and memories if they use the same OpenCode configuration directory.
+Setup installs Camp for your Windows account and includes Python 3. Keep your projects outside the installation folder. To update, quit Camp and run the new installer from the [download page](https://makesmores.com/camp/). OpenCode and Camp can share provider settings and memories if they use the same OpenCode configuration directory.
 
 ## Built on OpenCode, with love ♥
 
-The team at Anomaly and the OpenCode community built the native desktop app, the server and the pairing protocol. S’more maintains this independent fork and adds guided setup, the Field Guide theme and Squad. If you enjoy OpenWork, [give OpenCode a star](https://github.com/anomalyco/opencode).
+The team at Anomaly and the OpenCode community built the native desktop app, the server and the pairing protocol. S’more maintains this independent fork and adds guided setup, the Field Guide theme and Squad. If you enjoy Camp, [give OpenCode a star](https://github.com/anomalyco/opencode).
 
 ## Build and contribute
 

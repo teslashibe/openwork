@@ -334,7 +334,7 @@ fn log_suppressed_once(gate: HostGate) {
             "scratch root (RUNE_DIRS_ROOT); set OPENCODE_RUNE_ALLOW_HARNESS_UPDATES=1 or debug OPENCODE_RUNE_UPDATE_FEED to opt in"
         }
         HostGate::PackageManaged => "package-managed install (Nix)",
-        HostGate::Manual => "Install S’more Camp updates from makesmores.com/openwork/",
+        HostGate::Manual => "Install S’more Camp updates from makesmores.com/camp/",
         HostGate::EnvDisabled => "disabled via OPENCODE_DISABLE_AUTOUPDATE",
         HostGate::Policy(_) => return,
     };
