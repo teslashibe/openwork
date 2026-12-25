@@ -524,6 +524,20 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    // First run holds people in set-up: Esc or a press outside is not a way out, only its own
+    // buttons are. Set-up opened again later with `/setup` closes like any other window.
+    function heldInSetup(st) {
+        return st.stage === "setup" && st.firstRun !== false;
+    }
+
+    function reopenSetup() {
+        task.defer(() => {
+            if (!disposed && readOnboarding().stage === "setup" && !Dialog.IsOpen("setup")) {
+                Dialog.Open("setup");
+            }
+        });
+    }
+
     function openSetupAt(stepName) {
         review.reset();
         ensureScanned();
@@ -531,7 +545,10 @@ module.exports = plugin.defineWindow((ctx) => {
         uiState.open = {};
         uiState.step = nothingFound() && (stepName || "bring") === "bring" ? "models" : stepName || "bring";
         uiState.connectError = "";
-        updateOnboarding({ stage: "setup" });
+        // A set-up that is already under way keeps what it started as.
+        const before = readOnboarding();
+        const firstRun = before.stage === "setup" ? before.firstRun !== false : before.stage !== "done";
+        updateOnboarding({ stage: "setup", firstRun });
         task.defer(() => {
             if (!disposed && !Dialog.IsOpen("setup")) {
                 Dialog.Open("setup");
@@ -1328,6 +1345,8 @@ module.exports = plugin.defineWindow((ctx) => {
         onDismiss() {
             cancelBrowser();
             session.forgetSignIn();
+            // Sign-in opened from set-up goes back to set-up.
+            reopenSetup();
         },
         render(view) {
             const ver = `${changed.Version()}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
@@ -1406,6 +1425,12 @@ module.exports = plugin.defineWindow((ctx) => {
         size: "large",
         radius: 12,
         onDismiss() {
+            // On first run the window comes straight back at the same step, with anything typed
+            // still there and a copy that is under way left running.
+            if (heldInSetup(readOnboarding())) {
+                reopenSetup();
+                return;
+            }
             stopTimers();
             review.reset();
             ownKeyEditor.SetText("");
@@ -2377,7 +2402,7 @@ module.exports = plugin.defineWindow((ctx) => {
                         title: headerTitle,
                         description: headerLine,
                         badge: noneFound ? `${stepNum - 1} of 3` : `${stepNum} of 4`,
-                        hideClose: false,
+                        hideClose: heldInSetup(st),
                     }),
                     ui.col(
                         {
