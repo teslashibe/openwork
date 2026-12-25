@@ -176,6 +176,7 @@ pub(crate) fn changed(s: &mut App, tx: &mut Tx) {
 /// Toast `id` left the stack (its ×, Escape, its time).
 pub(crate) fn toast_closed(s: &mut App, id: u64) {
     dispatch(s, Event::Closed(id), None);
+    super::notice::toast_closed(s, id);
 }
 
 /// The window closes: a check it waits on carries on without it.
@@ -191,6 +192,7 @@ pub(crate) fn pill_pressed(s: &mut App, tx: &mut Tx) {
 /// A result toast's button.
 pub(crate) fn pressed(s: &mut App, id: u64, button: UpdateButton, tx: &mut Tx) {
     status_toast::dismiss_id(s, id);
+    super::notice::toast_closed(s, id);
     tx.animated();
     match button {
         UpdateButton::Restart | UpdateButton::Download => install(s),
@@ -317,6 +319,10 @@ fn progress_entry(app: &App) -> Entry {
 
 /// What the check found, in toast `toast` when it still shows, or a new one.
 fn report(s: &mut App, toast: Option<u64>, view: Option<StateView>) {
+    // This toast says so: the window's own offer for the version stands down (`update_notice.rs`).
+    if let Some(view) = view.as_ref().filter(|view| matches!(view.phase, "ready" | "download-required")) {
+        super::notice::reported(s, view.version.as_deref().unwrap_or_default());
+    }
     let Some((entry, secs, urgent)) = view.and_then(|view| result_entry(s, view)) else {
         if let Some(toast) = toast {
             status_toast::dismiss_id(s, toast);
@@ -345,7 +351,7 @@ fn button(label: String, key: &'static str, primary: bool, action: UpdateButton)
 
 /// The toast for what the check found, how long it stays (`None`: until dismissed), and whether
 /// it interrupts a screen reader; `None` for an answer that is still work under way.
-fn result_entry(app: &App, view: StateView) -> Option<(Entry, Option<f64>, bool)> {
+pub(super) fn result_entry(app: &App, view: StateView) -> Option<(Entry, Option<f64>, bool)> {
     let version = view.version.as_deref().unwrap_or_default().to_owned();
     let later = || button(msg("dialog.later", "Later"), "toast-update-later", false, UpdateButton::Later);
     Some(match view.phase {

@@ -11,6 +11,12 @@
 #                               `security find-identity -v -p codesigning`. Ad-hoc ("-") is refused.
 #   OPENWORK_CODESIGN_TEAM_ID   (optional) the team id every release must carry. The script stops
 #                               if the signed app reports another one.
+#   OPENWORK_UPDATE_BASE_URL    (optional) where the .zip and .dmg will be downloaded from, when
+#                               that is not the folder the update manifest is published in.
+#
+# Besides the .dmg, the .zip and SHA256SUMS.txt it writes update-stable.json, the manifest an
+# installed app reads to find this release (features/updater/src/config.rs). Publishing the .zip
+# and then the manifest is what offers the release to installed apps.
 #
 # A "Developer ID Application" identity is signed with the hardened runtime and upstream's
 # entitlements, ready for notarization. Any other identity (an Apple Development certificate, for
@@ -78,6 +84,42 @@ hdiutil create -quiet -volname "S'more Camp" -srcfolder "$stage" -ov -format UDZ
 codesign --force --timestamp --sign "$IDENTITY" "$DIST/$base.dmg"
 
 (cd "$DIST" && shasum -a 256 "$base.dmg" "$base.zip" > SHA256SUMS.txt)
+
+# The update manifest (rune-update's schema 1). An installed app downloads the .zip it names,
+# checks the size and SHA-256 written here, then the bundle's id and signing team. A URL with no
+# scheme is read beside the manifest. The -dmg entry is what the app opens when it cannot replace
+# itself, for example when it runs from the disk image.
+case "$VERSION" in *[!0-9A-Za-z.+-]*) die "version $VERSION does not fit the update manifest" ;; esac
+download=${OPENWORK_UPDATE_BASE_URL:+${OPENWORK_UPDATE_BASE_URL%/}/}
+zip_size=$(stat -f %z "$DIST/$base.zip")
+zip_sha=$(shasum -a 256 "$DIST/$base.zip" | awk '{ print $1 }')
+targets=""
+for arch in $(lipo -archs "$main"); do
+  case "$arch" in
+    arm64) key=darwin-aarch64; external=macos-arm64-dmg ;;
+    x86_64) key=darwin-x86_64; external=macos-x64-dmg ;;
+    *) die "no update target for architecture $arch" ;;
+  esac
+  targets="$targets${targets:+,}
+      \"$key\": { \"url\": \"$download$base.zip\", \"size\": $zip_size, \"sha256\": \"$zip_sha\" },
+      \"$external\": { \"url\": \"$download$base.dmg\" }"
+done
+cat > "$DIST/update-stable.json" <<MANIFEST
+{
+  "schema": 1,
+  "app": "smore-camp",
+  "artifact": "desktop",
+  "channel": "stable",
+  "sequence": $(date +%s),
+  "release": {
+    "version": "$VERSION",
+    "targets": {$targets
+    }
+  }
+}
+MANIFEST
+
 echo "signed by team $team"
 codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /requirement: /p'
 cat "$DIST/SHA256SUMS.txt"
+echo "update manifest: $DIST/update-stable.json"
